@@ -12,3 +12,9 @@ env/
 
 .DS_Store
 Thumbs.db
+
+# Logs baixados do Streamlit Community Cloud
+logs-*.txt
+
+# Pacotes de tema/artefatos locais
+*.zip

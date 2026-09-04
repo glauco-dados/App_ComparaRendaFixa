@@ -1,0 +1,85 @@
+"""Smoke test de ponta a ponta: executa app.py no runtime do Streamlit.
+
+Os demais arquivos de teste cobrem o domínio puro; este garante que a camada de UI
+realmente roda — que os imports resolvem, que os widgets são construídos e que nenhuma
+exceção sobe durante a execução do script. É o teste que pega quebras de refatoração
+que os testes de unidade não veem.
+
+Roda offline (COMPARA_RF_OFFLINE) para não depender da API do Banco Central no CI.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("streamlit", reason="streamlit não instalado")
+
+from streamlit.testing.v1 import AppTest  # noqa: E402
+
+# AppTest resolve caminhos relativos contra o arquivo que o chama, não contra o rootdir.
+APP = str(Path(__file__).resolve().parent.parent / "app.py")
+TIMEOUT_S = 90
+
+
+@pytest.fixture(autouse=True)
+def _offline(monkeypatch):
+    monkeypatch.setenv("COMPARA_RF_OFFLINE", "1")
+    yield
+
+
+def _roda() -> AppTest:
+    at = AppTest.from_file(APP, default_timeout=TIMEOUT_S)
+    at.run()
+    return at
+
+
+def test_app_executa_sem_excecao():
+    at = _roda()
+    assert not at.exception, [str(e) for e in at.exception]
+
+
+def test_app_monta_os_tres_produtos_padrao():
+    at = _roda()
+    assert not at.exception
+    rotulos = [m.label for m in at.metric]
+    assert any("Dias úteis" in r for r in rotulos)
+    assert any("Alíquota IR" in r for r in rotulos)
+
+
+def test_app_indica_a_melhor_alternativa():
+    at = _roda()
+    assert not at.exception
+    assert any("Melhor alternativa" in s.value for s in at.success)
+
+
+def test_modo_taxa_liquida_nao_quebra():
+    """Exercita o caminho da bisseção do Tesouro, que é o mais caro do app."""
+    at = AppTest.from_file(APP, default_timeout=TIMEOUT_S)
+    at.run()
+    assert not at.exception
+    at.sidebar.radio[1].set_value("Informar taxa líquida desejada").run()
+    assert not at.exception, [str(e) for e in at.exception]
+
+
+def test_trajetoria_copom_nao_quebra():
+    """Exercita o caminho da trajetória Selic reunião a reunião."""
+    at = AppTest.from_file(APP, default_timeout=TIMEOUT_S)
+    at.run()
+    assert not at.exception
+    at.sidebar.checkbox[1].set_value(True).run()
+    assert not at.exception, [str(e) for e in at.exception]
+
+
+def test_rotulo_com_emoji_nao_derruba_o_app():
+    """Regressão: o PDF usa Helvetica (Latin-1) e é montado a cada rerun.
+
+    Antes da sanitização em report/pdf.py, um caractere fora do Latin-1 colado no rótulo
+    levantava exceção no doc.build() e derrubava a comparação inteira, não só o download.
+    """
+    at = AppTest.from_file(APP, default_timeout=TIMEOUT_S)
+    at.run()
+    assert not at.exception
+    at.text_input(key="p1_rotulo").set_value("LCI 🚀 do banco ✅").run()
+    assert not at.exception, [str(e) for e in at.exception]

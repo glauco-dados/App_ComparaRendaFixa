@@ -1,5 +1,21 @@
-streamlit>=1.32
-pandas>=2.0
-bizdays>=1.0.19
-plotly>=5.20
-reportlab>=4.0
+# Versões congeladas nas que o deploy de 04/09/2026 resolveu e validou.
+# Sem pins, cada redeploy resolvia para o que houvesse de mais novo — foi assim que o
+# ambiente puxou pyarrow 25.0.1 e a plataforma teve que rebaixá-lo em tempo de deploy
+# por causa do segfault conhecido (apache/arrow#50471).
+# Para atualizar: suba uma versão por vez e deixe o CI (.github/workflows/testes.yml)
+# confirmar antes do merge.
+
+streamlit==1.63.0
+pandas==2.3.3
+bizdays==1.0.19
+plotly==7.0.0
+reportlab==5.0.1
+
+# Explícito, não transitivo: `requests` já vinha instalado como dependência de
+# exchange-calendars, mas data/bcb.py o importa diretamente. Depender de transitiva
+# quebra o app no dia em que a árvore de dependências mudar.
+requests==2.34.2
+
+# Fixado abaixo de 25 pela mesma razão que a plataforma o rebaixa sozinha.
+# Não é importado pelo app: é o backend do Arrow que o Streamlit usa em st.dataframe.
+pyarrow==24.0.0

@@ -1,238 +1,128 @@
 from __future__ import annotations
 
-import json
-import urllib.request
 from datetime import date, timedelta
-from io import BytesIO
 from typing import Any
 
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
-from bizdays import Calendar
-from reportlab.lib import colors
-from reportlab.lib.pagesizes import A4, landscape
-from reportlab.lib.styles import getSampleStyleSheet
-from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+from core.calculos import (
+    aliquota_ir,
+    calcula_produto,
+    percentual_sobre_indice,
+    spread_sobre_indice,
+    taxa_bruta_por_taxa_liquida,
+    taxa_composta,
+)
+from core.calendario import (
+    CALENDARIO_PADRAO,
+    dias_corridos,
+    dias_uteis_bizdays,
+)
+from core.copom import (
+    Trajetoria,
+    aplica_percentual,
+    aplica_spread,
+    calendario_copom_no_periodo,
+    constroi_trajetoria,
+    constroi_trajetoria_cdi,
+    taxa_efetiva_da_trajetoria,
+)
+from core.formato import (
+    decimal_to_pct,
+    formata_moeda,
+    formata_pct,
+    parse_moeda_brl,
+    pct_to_decimal,
+)
+from core.serie import serie_temporal_valor_liquido
+from data.bcb import VAR_OFFLINE, busca_cdi_aa, busca_selic_meta_aa, diagnostico, modo_offline
+from report.pdf import gerar_pdf_comparativo
 
 st.set_page_config(page_title="Comparador LCI x CDB x Tesouro", layout="wide")
 
-# =========================================================
-# Constantes financeiras
-# =========================================================
-DIAS_UTEIS_ANO = 252
 TAXA_CUSTODIA_TESOURO_AA_PADRAO = 0.002  # 0,20% a.a.
-CALENDARIO_PADRAO = "ANBIMA"
 
-CODIGO_SGS_SELIC_META = 432  # Meta Selic definida pelo Copom (% a.a.)
-CODIGO_SGS_CDI_ANUALIZADO = 4389  # CDI anualizado, base 252 (% a.a.)
+COR_TIPO_PRODUTO = {
+    "LCI": "#0F9D58",
+    "CDB": "#005CA9",
+    "TESOURO": "#7C3AED",
+}
 
-IR_REGRESSIVO = [
-    (180, 0.225),
-    (360, 0.200),
-    (720, 0.175),
-    (10_000_000, 0.150),
-]
-
-# Calendário oficial de reuniões do Copom (data da decisão = segundo dia da reunião),
-# conforme divulgado pelo Banco Central. Cobre o horizonte conhecido no momento; períodos
-# além da última data listada são estimados por ciclo de 45 dias (ver calendario_copom_no_periodo).
-CALENDARIO_COPOM_OFICIAL: list[date] = [
-    date(2026, 1, 28), date(2026, 3, 18), date(2026, 4, 29), date(2026, 6, 17),
-    date(2026, 8, 5), date(2026, 9, 16), date(2026, 11, 4), date(2026, 12, 9),
-    date(2027, 1, 27), date(2027, 3, 17), date(2027, 4, 28), date(2027, 6, 16),
-    date(2027, 8, 4), date(2027, 9, 22), date(2027, 10, 27), date(2027, 12, 8),
-]
-CICLO_COPOM_DIAS = 45
+MESES_PT_ABREV = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"]
 
 
 # =========================================================
-# Utilidades de formatação
+# Envelopes de cache
+#
+# O cache é aplicado aqui, na raiz de composição, e não dentro de core/ — assim os
+# módulos de domínio permanecem puros e testáveis fora do runtime do Streamlit.
+#
+# O Streamlit reexecuta este arquivo inteiro a cada tecla digitada em qualquer widget.
+# Sem estes envelopes, cada dígito no valor inicial refazia a projeção diária de todos os
+# produtos E montava um documento ReportLab completo, mesmo que ninguém fosse baixá-lo.
+#
+# Regra que precisa continuar valendo: as funções envelopadas não podem ler
+# st.session_state nem fazer chamada de rede por dentro — essas dependências não entram
+# na chave do cache e serviriam dados velhos em silêncio.
 # =========================================================
-def pct_to_decimal(x: float) -> float:
-    return float(x) / 100
+AssinaturaProduto = tuple[str, str, str | None, float, tuple[tuple[date, ...], tuple[float, ...]] | None]
 
 
-def decimal_to_pct(x: float) -> float:
-    return float(x) * 100
+def assinatura_produtos(cards: list[dict[str, Any]]) -> tuple[AssinaturaProduto, ...]:
+    """Chave de cache explícita e hashável para a lista de produtos."""
+    return tuple(
+        (
+            card["rotulo"],
+            card["tipo"],
+            card.get("subtipo"),
+            float(card["taxa_aa"]),
+            (card["trajetoria"].datas, card["trajetoria"].niveis) if card.get("trajetoria") else None,
+        )
+        for card in cards
+    )
 
 
-def formata_moeda(v: float) -> str:
-    return f"R$ {v:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
-
-
-def formata_pct(v: float) -> str:
-    return f"{v * 100:,.2f}%".replace(",", "X").replace(".", ",").replace("X", ".")
-
-
-def parse_moeda_brl(texto: str) -> float:
-    limpo = texto.replace("R$", "").strip().replace(".", "").replace(",", ".")
-    try:
-        return float(limpo) if limpo else 0.0
-    except ValueError:
-        return 0.0
-
-
-# =========================================================
-# Calendário financeiro com bizdays
-# =========================================================
-@st.cache_resource(show_spinner=False)
-def carrega_calendario(nome_calendario: str) -> Calendar:
-    return Calendar.load(nome_calendario)
-
-
-def data_iso(d: date) -> str:
-    return d.isoformat()
-
-
-def dias_uteis_bizdays(data_inicio: date, data_fim: date, nome_calendario: str) -> int:
-    if data_fim <= data_inicio:
-        return 0
-    cal = carrega_calendario(nome_calendario)
-    return int(cal.bizdays(data_iso(data_inicio), data_iso(data_fim)))
-
-
-def dias_corridos(data_inicio: date, data_fim: date) -> int:
-    return max((data_fim - data_inicio).days, 0)
-
-
-# =========================================================
-# Integração com o Banco Central (séries SGS)
-# =========================================================
-@st.cache_data(ttl=6 * 3600, show_spinner=False)
-def busca_taxa_sgs_bcb(codigo_serie: int) -> float | None:
-    """Busca o valor mais recente de uma série do SGS/BCB, em decimal (ex.: 0.14 para 14%)."""
-    url = f"https://api.bcb.gov.br/dados/serie/bcdata.sgs.{codigo_serie}/dados/ultimos/1?formato=json"
-    try:
-        with urllib.request.urlopen(url, timeout=5) as resposta:
-            dados = json.loads(resposta.read().decode("utf-8"))
-        return pct_to_decimal(float(dados[-1]["valor"].replace(",", ".")))
-    except Exception:
-        return None
-
-
-def busca_selic_meta_aa() -> float | None:
-    return busca_taxa_sgs_bcb(CODIGO_SGS_SELIC_META)
-
-
-def busca_cdi_aa() -> float | None:
-    cdi = busca_taxa_sgs_bcb(CODIGO_SGS_CDI_ANUALIZADO)
-    if cdi is not None:
-        return cdi
-    selic = busca_selic_meta_aa()
-    if selic is not None:
-        return max(selic - pct_to_decimal(0.10), 0.0)
-    return None
-
-
-# =========================================================
-# Regras de cálculo
-# =========================================================
-def aliquota_ir(dias_dc: int) -> float:
-    for limite, aliquota in IR_REGRESSIVO:
-        if dias_dc <= limite:
-            return aliquota
-    return 0.15
-
-
-def acumula_taxa(taxa_aa: float, dias_du: int) -> float:
-    if dias_du <= 0:
-        return 0.0
-    return (1 + taxa_aa) ** (dias_du / DIAS_UTEIS_ANO) - 1
-
-
-def taxa_anual_equivalente(retorno_periodo: float, dias_du: int) -> float:
-    if dias_du <= 0:
-        return 0.0
-    return (1 + retorno_periodo) ** (DIAS_UTEIS_ANO / dias_du) - 1
-
-
-def taxa_composta(taxa_a: float, taxa_b: float) -> float:
-    """Compõe duas taxas anuais decimais, ex.: Selic + spread, ou Prefixado + IPCA."""
-    return (1 + taxa_a) * (1 + taxa_b) - 1
-
-
-def spread_sobre_indice(taxa_total_aa: float, indice_aa: float) -> float:
-    """Taxa adicional decimal tal que (1 + indice) * (1 + spread) - 1 = taxa_total."""
-    return (1 + taxa_total_aa) / (1 + indice_aa) - 1
-
-
-def percentual_sobre_indice(taxa_total_aa: float, indice_aa: float) -> float:
-    """Percentual decimal do índice equivalente a uma taxa total (ex.: 1.12 = 112% do CDI)."""
-    if indice_aa == 0:
-        return 0.0
-    return taxa_total_aa / indice_aa
-
-
-def calendario_copom_no_periodo(data_inicio: date, data_fim: date) -> list[tuple[date, bool]]:
-    """Retorna [(data_da_decisao, é_data_oficial)] para reuniões entre data_inicio (exclusive) e data_fim.
-
-    Usa o calendário oficial conhecido; se o período ultrapassar a última data oficial,
-    estima reuniões adicionais a cada CICLO_COPOM_DIAS dias.
-    """
-    reunioes = [(d, True) for d in CALENDARIO_COPOM_OFICIAL if data_inicio < d <= data_fim]
-
-    ultima_conhecida = CALENDARIO_COPOM_OFICIAL[-1]
-    if data_fim > ultima_conhecida:
-        proxima = ultima_conhecida + timedelta(days=CICLO_COPOM_DIAS)
-        while proxima <= data_fim:
-            if proxima > data_inicio:
-                reunioes.append((proxima, False))
-            proxima += timedelta(days=CICLO_COPOM_DIAS)
-
-    return sorted(reunioes, key=lambda item: item[0])
-
-
-def constroi_trajetoria(nivel_inicial: float, ajustes: list[tuple[date, float]]) -> list[tuple[date, float]]:
-    """ajustes: [(data_da_reuniao, delta_decimal)] ordenado por data.
-
-    Retorna um vetor de vigência [(data_a_partir_da_qual_vale, nivel_aa_decimal)], onde o
-    novo nível passa a valer no dia seguinte à decisão do Copom.
-    """
-    trajetoria = [(date.min, nivel_inicial)]
-    nivel = nivel_inicial
-    for data_reuniao, delta in ajustes:
-        nivel += delta
-        trajetoria.append((data_reuniao + timedelta(days=1), nivel))
-    return trajetoria
-
-
-def nivel_na_data(trajetoria: list[tuple[date, float]], d: date) -> float:
-    nivel_atual = trajetoria[0][1]
-    for data_vigencia, nivel in trajetoria:
-        if data_vigencia <= d:
-            nivel_atual = nivel
-        else:
-            break
-    return nivel_atual
-
-
-def retorno_termo(
+@st.cache_data(show_spinner=False)
+def serie_temporal_cache(
+    valor_inicial: float,
+    assinatura: tuple[AssinaturaProduto, ...],
     data_inicio: date,
     data_fim: date,
     calendario_nome: str,
-    trajetoria: list[tuple[date, float]],
-) -> float:
-    """Compõe o retorno do período percorrendo dia útil a dia útil, aplicando o nível vigente em cada data."""
-    cal = carrega_calendario(calendario_nome)
-    fator = 1.0
-    d = data_inicio
-    while d <= data_fim:
-        if cal.isbizday(data_iso(d)):
-            nivel = nivel_na_data(trajetoria, d)
-            fator *= (1 + nivel) ** (1 / DIAS_UTEIS_ANO)
-        d += timedelta(days=1)
-    return fator - 1
+    taxa_custodia_aa: float,
+    aplicar_isencao_selic_10k: bool,
+) -> pd.DataFrame:
+    produtos = [
+        {
+            "rotulo": rotulo,
+            "tipo": tipo,
+            "subtipo": subtipo,
+            "taxa_aa": taxa_aa,
+            "trajetoria": Trajetoria(datas=traj[0], niveis=traj[1]) if traj else None,
+        }
+        for rotulo, tipo, subtipo, taxa_aa, traj in assinatura
+    ]
+    return serie_temporal_valor_liquido(
+        valor_inicial=valor_inicial,
+        produtos_calc=produtos,
+        data_inicio=data_inicio,
+        data_fim=data_fim,
+        calendario_nome=calendario_nome,
+        taxa_custodia_aa=taxa_custodia_aa,
+        aplicar_isencao_selic_10k=aplicar_isencao_selic_10k,
+    )
 
 
-def constroi_trajetoria_cdi(trajetoria_selic: list[tuple[date, float]]) -> list[tuple[date, float]]:
-    """Deriva a trajetória do CDI a partir da trajetória da Selic, mantendo o spread atual entre elas."""
-    cdi_atual = busca_cdi_aa()
-    selic_atual = trajetoria_selic[0][1]
-    spread_cdi_selic = (cdi_atual - selic_atual) if cdi_atual is not None else -pct_to_decimal(0.10)
-    return [(d, nivel + spread_cdi_selic) for d, nivel in trajetoria_selic]
+@st.cache_data(show_spinner=False)
+def pdf_cache(tabela_exibicao: pd.DataFrame, resumo: dict[str, str]) -> bytes:
+    return gerar_pdf_comparativo(tabela_exibicao, resumo)
 
 
+# =========================================================
+# Helpers de UI
+# =========================================================
 def rotulo_automatico(tipo: str, indexador_ou_subtipo: str) -> str:
     if tipo == "TESOURO":
         return indexador_ou_subtipo
@@ -264,250 +154,12 @@ def rotulos_unicos(rotulos: list[str]) -> list[str]:
     return resultado
 
 
-def calcula_custodia_tesouro(
-    valor_inicial: float,
-    taxa_aa: float,
-    dias_du: int,
-    taxa_custodia_aa: float,
-    produto_tesouro: str,
-    aplicar_isencao_selic_10k: bool,
-) -> float:
-    """Aproxima a custódia B3 por provisionamento diário pró-rata.
-
-    A base é o valor do título projetado diariamente. Em caso de Tesouro Selic,
-    o simulador permite considerar a isenção de custódia até R$ 10 mil por CPF,
-    incidindo apenas sobre o excedente.
-    """
-    if dias_du <= 0 or taxa_custodia_aa <= 0 or valor_inicial <= 0:
-        return 0.0
-
-    taxa_dia = (1 + taxa_aa) ** (1 / DIAS_UTEIS_ANO) - 1
-    saldo = valor_inicial
-    custodia = 0.0
-
-    for _ in range(dias_du):
-        saldo *= 1 + taxa_dia
-        base_custodia = saldo
-        if produto_tesouro == "Tesouro Selic" and aplicar_isencao_selic_10k:
-            base_custodia = max(saldo - 10_000, 0)
-        custodia += base_custodia * (taxa_custodia_aa / DIAS_UTEIS_ANO)
-
-    return custodia
-
-
-def calcula_produto(
-    tipo: str,
-    rotulo: str,
-    valor_inicial: float,
-    taxa_aa: float,
-    dias_du: int,
-    dias_dc: int,
-    taxa_custodia_aa: float,
-    produto_tesouro: str,
-    aplicar_isencao_selic_10k: bool,
-) -> dict[str, Any]:
-    tipo = tipo.upper().strip()
-    retorno_bruto = acumula_taxa(taxa_aa, dias_du)
-    valor_bruto = valor_inicial * (1 + retorno_bruto)
-    rendimento_bruto = valor_bruto - valor_inicial
-
-    ir = 0.0
-    custodia = 0.0
-    aliquota = 0.0
-
-    if tipo in {"CDB", "TESOURO"}:
-        aliquota = aliquota_ir(dias_dc)
-        ir = rendimento_bruto * aliquota
-
-    if tipo == "TESOURO":
-        custodia = calcula_custodia_tesouro(
-            valor_inicial=valor_inicial,
-            taxa_aa=taxa_aa,
-            dias_du=dias_du,
-            taxa_custodia_aa=taxa_custodia_aa,
-            produto_tesouro=produto_tesouro,
-            aplicar_isencao_selic_10k=aplicar_isencao_selic_10k,
-        )
-
-    valor_liquido = valor_bruto - ir - custodia
-    rendimento_liquido = valor_liquido - valor_inicial
-    retorno_liquido_periodo = rendimento_liquido / valor_inicial if valor_inicial else 0.0
-    taxa_liquida_aa = taxa_anual_equivalente(retorno_liquido_periodo, dias_du)
-
-    return {
-        "Produto": rotulo,
-        "Taxa Bruta a.a.": taxa_aa,
-        "Valor Bruto": valor_bruto,
-        "Rendimento Bruto": rendimento_bruto,
-        "IR": ir,
-        "IR %": aliquota,
-        "Custódia B3": custodia,
-        "Valor Líquido": valor_liquido,
-        "Rendimento Líquido": rendimento_liquido,
-        "Taxa Líquida a.a.": taxa_liquida_aa,
-    }
-
-
-def taxa_bruta_por_taxa_liquida(
-    tipo: str,
-    taxa_liquida_aa: float,
-    valor_inicial: float,
-    dias_du: int,
-    dias_dc: int,
-    taxa_custodia_aa: float,
-    produto_tesouro: str,
-    aplicar_isencao_selic_10k: bool,
-) -> float:
-    tipo = tipo.upper().strip()
-
-    if tipo == "LCI":
-        return taxa_liquida_aa
-
-    if tipo == "CDB":
-        retorno_liq_periodo = acumula_taxa(taxa_liquida_aa, dias_du)
-        aliquota = aliquota_ir(dias_dc)
-        retorno_bruto_periodo = retorno_liq_periodo / (1 - aliquota)
-        return taxa_anual_equivalente(retorno_bruto_periodo, dias_du)
-
-    baixo, alto = -0.50, 2.00
-    for _ in range(120):
-        meio = (baixo + alto) / 2
-        calc = calcula_produto(
-            tipo="TESOURO",
-            rotulo=produto_tesouro,
-            valor_inicial=valor_inicial,
-            taxa_aa=meio,
-            dias_du=dias_du,
-            dias_dc=dias_dc,
-            taxa_custodia_aa=taxa_custodia_aa,
-            produto_tesouro=produto_tesouro,
-            aplicar_isencao_selic_10k=aplicar_isencao_selic_10k,
-        )
-        if calc["Taxa Líquida a.a."] < taxa_liquida_aa:
-            baixo = meio
-        else:
-            alto = meio
-    return (baixo + alto) / 2
-
-
-def serie_temporal_valor_liquido(
-    valor_inicial: float,
-    produtos_calc: list[dict[str, Any]],
-    data_inicio: date,
-    data_fim: date,
-    calendario_nome: str,
-    taxa_custodia_aa: float,
-    aplicar_isencao_selic_10k: bool,
-) -> pd.DataFrame:
-    """Projeta o valor líquido de resgate dia a dia, para o gráfico de evolução no tempo.
-
-    `produtos_calc` é uma lista de dicts com as chaves: rotulo, tipo, taxa_aa e,
-    para tipo TESOURO, subtipo (ex.: "Tesouro Selic"). Quando um produto tem a chave
-    opcional "trajetoria" (vetor de vigência no formato de `constroi_trajetoria`), o
-    fator diário é obtido do nível vigente naquela data em vez da taxa_aa fixa.
-    """
-    cal = carrega_calendario(calendario_nome)
-    taxa_dia_custodia = taxa_custodia_aa / DIAS_UTEIS_ANO
-
-    taxa_dia_fixa = {
-        p["rotulo"]: (1 + p["taxa_aa"]) ** (1 / DIAS_UTEIS_ANO) - 1
-        for p in produtos_calc
-        if not p.get("trajetoria")
-    }
-    saldo = {p["rotulo"]: valor_inicial for p in produtos_calc}
-    custodia_acumulada = {p["rotulo"]: 0.0 for p in produtos_calc if p["tipo"] == "TESOURO"}
-
-    linhas: list[dict[str, Any]] = []
-    d = data_inicio
-    while d <= data_fim:
-        if cal.isbizday(data_iso(d)):
-            aliquota = aliquota_ir(dias_corridos(data_inicio, d))
-            for p in produtos_calc:
-                rotulo = p["rotulo"]
-                trajetoria = p.get("trajetoria")
-                if trajetoria:
-                    fator_dia = (1 + nivel_na_data(trajetoria, d)) ** (1 / DIAS_UTEIS_ANO)
-                else:
-                    fator_dia = 1 + taxa_dia_fixa[rotulo]
-                saldo[rotulo] *= fator_dia
-
-                if p["tipo"] == "TESOURO":
-                    base_custodia = saldo[rotulo]
-                    if p.get("subtipo") == "Tesouro Selic" and aplicar_isencao_selic_10k:
-                        base_custodia = max(saldo[rotulo] - 10_000, 0)
-                    custodia_acumulada[rotulo] += base_custodia * taxa_dia_custodia
-
-                if p["tipo"] == "LCI":
-                    valor_liquido = saldo[rotulo]
-                elif p["tipo"] == "CDB":
-                    valor_liquido = saldo[rotulo] - max(saldo[rotulo] - valor_inicial, 0) * aliquota
-                else:  # TESOURO
-                    valor_liquido = (
-                        saldo[rotulo]
-                        - max(saldo[rotulo] - valor_inicial, 0) * aliquota
-                        - custodia_acumulada[rotulo]
-                    )
-
-                linhas.append({"Data": d, "Produto": rotulo, "Valor Líquido": valor_liquido})
-        d += timedelta(days=1)
-
-    return pd.DataFrame(linhas)
-
-
-MESES_PT_ABREV = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"]
-
-
 def gera_ticks_meses_pt(data_inicio: date, data_fim: date) -> tuple[list[pd.Timestamp], list[str]]:
     """Gera as posições e os rótulos (em português) das marcações mensais do eixo X."""
     inicio_mes = pd.Timestamp(data_inicio).replace(day=1)
     ticks = pd.date_range(inicio_mes, data_fim, freq="MS")
     ticktext = [f"{MESES_PT_ABREV[d.month - 1]}/{d.year}" for d in ticks]
     return list(ticks), ticktext
-
-
-# =========================================================
-# Geração de relatório em PDF
-# =========================================================
-def gerar_pdf_comparativo(tabela_exibicao: pd.DataFrame, resumo: dict[str, str]) -> bytes:
-    buffer = BytesIO()
-    doc = SimpleDocTemplate(buffer, pagesize=landscape(A4), title="Comparativo LCI x CDB x Tesouro")
-    estilos = getSampleStyleSheet()
-
-    elementos = [
-        Paragraph("Comparador LCI x CDB x Tesouro Direto", estilos["Title"]),
-        Paragraph(
-            f"Valor inicial: {resumo['valor_inicial']} &nbsp;|&nbsp; "
-            f"Aplicação: {resumo['data_inicio']} &nbsp;|&nbsp; "
-            f"Vencimento: {resumo['data_fim']} &nbsp;|&nbsp; "
-            f"Dias úteis: {resumo['du']} &nbsp;|&nbsp; "
-            f"Dias corridos: {resumo['dc']} &nbsp;|&nbsp; "
-            f"Alíquota IR: {resumo['aliquota']}",
-            estilos["Normal"],
-        ),
-        Spacer(1, 14),
-    ]
-
-    dados_tabela = [list(tabela_exibicao.columns)] + tabela_exibicao.values.tolist()
-    tabela = Table(dados_tabela, repeatRows=1)
-    tabela.setStyle(
-        TableStyle(
-            [
-                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1f2937")),
-                ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-                ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-                ("FONTSIZE", (0, 0), (-1, -1), 8),
-                ("GRID", (0, 0), (-1, -1), 0.5, colors.grey),
-                ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#f3f4f6")]),
-                ("ALIGN", (1, 0), (-1, -1), "CENTER"),
-            ]
-        )
-    )
-    elementos.append(tabela)
-    elementos.append(Spacer(1, 14))
-    elementos.append(Paragraph(resumo["melhor"], estilos["Normal"]))
-
-    doc.build(elementos)
-    return buffer.getvalue()
 
 
 # =========================================================
@@ -525,7 +177,7 @@ def input_taxa_bruta_lci_cdb(
     if indexador == "CDI":
         cdi_aa = busca_cdi_aa()
         if cdi_aa is None:
-            coluna.caption("CDI não encontrado no Banco Central; informe manualmente.")
+            coluna.caption("CDI não obtido do Banco Central; informe manualmente.")
             cdi_aa = pct_to_decimal(
                 coluna.number_input(
                     f"{produto} - CDI a.a. (%)",
@@ -577,7 +229,7 @@ def input_taxa_bruta_tesouro(coluna, produto_tesouro: str, key_prefix: str) -> f
     if produto_tesouro == "Tesouro Selic":
         selic_aa = busca_selic_meta_aa()
         if selic_aa is None:
-            coluna.caption("Selic não encontrada no Banco Central; valor padrão sugerido.")
+            coluna.caption("Selic não obtida do Banco Central; valor padrão sugerido.")
             selic_default_pct = 14.00
         else:
             coluna.caption(f"Meta Selic vigente (Banco Central): {formata_pct(selic_aa)} a.a.")
@@ -697,7 +349,7 @@ with st.sidebar:
         ),
     )
 
-    trajetoria_selic: list[tuple[date, float]] | None = None
+    trajetoria_selic: Trajetoria | None = None
     reunioes_no_periodo: list[tuple[date, bool]] = []
 
     if usar_trajetoria_copom:
@@ -747,6 +399,21 @@ with st.sidebar:
 
             trajetoria_selic = constroi_trajetoria(selic_atual, ajustes)
 
+    # Diagnóstico de conexão: a classe da exceção diz qual dos três problemas é.
+    diag = diagnostico()
+    if diag or modo_offline():
+        st.divider()
+        with st.expander("Diagnóstico de conexão (Banco Central)"):
+            if modo_offline():
+                st.caption(f"`{VAR_OFFLINE}` ativo: buscas ao BCB desativadas, use entrada manual.")
+            for codigo, mensagem in diag.items():
+                st.caption(f"Série SGS {codigo}: {mensagem}")
+            st.caption(
+                "SSLError → falta a CA corporativa (defina `REQUESTS_CA_BUNDLE`). "
+                "ProxyError/ConnectTimeout → proxy bloqueando (defina `HTTPS_PROXY`). "
+                "HTTPError → indisponibilidade do próprio BCB."
+            )
+
 calendario_nome = CALENDARIO_PADRAO
 
 try:
@@ -768,7 +435,9 @@ if DU <= 0:
     st.warning("Informe uma data final posterior à data inicial.")
     st.stop()
 
-trajetoria_cdi_global = constroi_trajetoria_cdi(trajetoria_selic) if trajetoria_selic else None
+trajetoria_cdi_global = (
+    constroi_trajetoria_cdi(trajetoria_selic, busca_cdi_aa()) if trajetoria_selic else None
+)
 
 st.subheader("Produtos comparados")
 
@@ -836,7 +505,7 @@ for produto in st.session_state.produtos:
             st.session_state.produtos = [p for p in st.session_state.produtos if p["id"] != pid]
             st.rerun()
 
-        card_trajetoria = None
+        card_trajetoria: Trajetoria | None = None
 
         if modo == "Informar taxa bruta":
             if tipo == "TESOURO":
@@ -852,17 +521,15 @@ for produto in st.session_state.produtos:
             if usar_trajetoria_copom and trajetoria_selic:
                 if tipo in ("LCI", "CDB") and subtipo == "CDI":
                     percentual_cdi = pct_to_decimal(st.session_state[f"{key_prefix}_pct_cdi"])
-                    trajetoria_produto = [(d, nivel * percentual_cdi) for d, nivel in trajetoria_cdi_global]
-                    retorno = retorno_termo(data_inicio, data_fim, calendario_nome, trajetoria_produto)
-                    taxa_aa = taxa_anual_equivalente(retorno, DU)
-                    card_trajetoria = trajetoria_produto
-                    st.caption(f"Taxa efetiva pela trajetória do Copom: {formata_pct(taxa_aa)} a.a.")
+                    card_trajetoria = aplica_percentual(trajetoria_cdi_global, percentual_cdi)
                 elif tipo == "TESOURO" and subtipo == "Tesouro Selic":
                     spread = pct_to_decimal(st.session_state[f"{key_prefix}_tesouro_selic_spread"])
-                    trajetoria_produto = [(d, taxa_composta(nivel, spread)) for d, nivel in trajetoria_selic]
-                    retorno = retorno_termo(data_inicio, data_fim, calendario_nome, trajetoria_produto)
-                    taxa_aa = taxa_anual_equivalente(retorno, DU)
-                    card_trajetoria = trajetoria_produto
+                    card_trajetoria = aplica_spread(trajetoria_selic, spread)
+
+                if card_trajetoria is not None:
+                    taxa_aa = taxa_efetiva_da_trajetoria(
+                        data_inicio, data_fim, calendario_nome, card_trajetoria, DU
+                    )
                     st.caption(f"Taxa efetiva pela trajetória do Copom: {formata_pct(taxa_aa)} a.a.")
         else:
             taxa_liq = pct_to_decimal(
@@ -916,8 +583,44 @@ resultados = [
 ]
 
 df = pd.DataFrame(resultados).sort_values("Valor Líquido", ascending=False).reset_index(drop=True)
+tipo_por_rotulo = {card["rotulo"]: card["tipo"] for card in cards}
 
 st.subheader("Resultado comparativo")
+
+melhor = df.iloc[0]
+for _, linha in df.iterrows():
+    tipo_linha = tipo_por_rotulo.get(linha["Produto"], "CDB")
+    cor = COR_TIPO_PRODUTO.get(tipo_linha, "#005CA9")
+    rentabilidade = (linha["Rendimento Líquido"] / valor_inicial) if valor_inicial else 0.0
+    eh_melhor = linha["Produto"] == melhor["Produto"]
+
+    with st.container(border=True):
+        titulo = linha["Produto"] + ("  🏆 Melhor opção" if eh_melhor else "")
+        st.markdown(
+            f"<div style='background:{cor};color:#FFFFFF;padding:0.5rem 1rem;"
+            f"border-radius:0.4rem;font-weight:600;margin-bottom:0.75rem;'>{titulo}</div>",
+            unsafe_allow_html=True,
+        )
+
+        c1, c2 = st.columns(2)
+        c1.metric("Valor Líquido", formata_moeda(linha["Valor Líquido"]))
+        c2.metric("Rendimento Líquido", formata_moeda(linha["Rendimento Líquido"]))
+
+        st.caption(f"Rentabilidade líquida no período: {formata_pct(rentabilidade)}")
+        st.progress(min(max(rentabilidade, 0.0), 1.0))
+
+        det1, det2, det3 = st.columns(3)
+        det1.caption(f"Valor investido: {formata_moeda(valor_inicial)}")
+        det2.caption(f"Rendimento bruto: {formata_moeda(linha['Rendimento Bruto'])}")
+        det3.caption(f"Taxa líquida a.a.: {formata_pct(linha['Taxa Líquida a.a.'])}")
+
+        if linha["IR"] > 0 or linha["Custódia B3"] > 0:
+            deducoes = []
+            if linha["IR"] > 0:
+                deducoes.append(f"IR ({formata_pct(linha['IR %'])}): -{formata_moeda(linha['IR'])}")
+            if linha["Custódia B3"] > 0:
+                deducoes.append(f"Custódia B3: -{formata_moeda(linha['Custódia B3'])}")
+            st.caption(" · ".join(deducoes))
 
 styled = df.copy()
 for c in ["Taxa Bruta a.a.", "Taxa Líquida a.a.", "IR %"]:
@@ -925,9 +628,9 @@ for c in ["Taxa Bruta a.a.", "Taxa Líquida a.a.", "IR %"]:
 for c in ["Valor Bruto", "Rendimento Bruto", "IR", "Custódia B3", "Valor Líquido", "Rendimento Líquido"]:
     styled[c] = styled[c].map(formata_moeda)
 
-st.dataframe(styled, use_container_width=True, hide_index=True)
+with st.expander("Ver tabela comparativa completa"):
+    st.dataframe(styled, width="stretch", hide_index=True)
 
-melhor = df.iloc[0]
 st.success(
     f"Melhor alternativa pelo valor líquido: {melhor['Produto']} com "
     f"{formata_moeda(melhor['Valor Líquido'])} e taxa líquida de "
@@ -936,9 +639,9 @@ st.success(
 
 st.subheader("Gráficos")
 
-serie = serie_temporal_valor_liquido(
+serie = serie_temporal_cache(
     valor_inicial=valor_inicial,
-    produtos_calc=cards,
+    assinatura=assinatura_produtos(cards),
     data_inicio=data_inicio,
     data_fim=data_fim,
     calendario_nome=calendario_nome,
@@ -961,15 +664,16 @@ for nome_produto, grupo in serie.groupby("Produto", sort=False):
         )
     )
 
+topo_eixo = serie["Valor Líquido"].max() * 1.005 if not serie.empty else valor_inicial + 1
 fig_valor_liquido.update_layout(
     height=420,
     hovermode="x unified",
     legend_title_text="Produto",
     margin=dict(l=10, r=10, t=10, b=10),
-    yaxis=dict(title="Valor Líquido (R$)", range=[valor_inicial, serie["Valor Líquido"].max() * 1.005], tickformat=",.2f"),
+    yaxis=dict(title="Valor Líquido (R$)", range=[valor_inicial, topo_eixo], tickformat=",.2f"),
     xaxis=dict(title="Data", tickmode="array", tickvals=tickvals, ticktext=ticktext, hoverformat="%d/%m/%Y"),
 )
-st.plotly_chart(fig_valor_liquido, use_container_width=True)
+st.plotly_chart(fig_valor_liquido, width="stretch")
 
 st.subheader("Equivalência em relação à LCI")
 
@@ -1077,41 +781,48 @@ with st.expander("Detalhes metodológicos"):
           os demais indexadores não são afetados. As datas das reuniões seguem o calendário
           oficial divulgado pelo Banco Central quando disponível; além dele, são estimadas por
           ciclo de 45 dias.
+        - **Modo offline:** definir a variável de ambiente `COMPARA_RF_OFFLINE=1` desativa as
+          buscas ao Banco Central e usa apenas entrada manual — útil em rede corporativa onde
+          `api.bcb.gov.br` é bloqueado.
         - **Limitação:** para Tesouro Prefixado/IPCA+ vendido antes do vencimento, o app não modela marcação a mercado.
         """
     )
 
-csv = df.to_csv(index=False, sep=";", decimal=",", encoding="utf-8-sig")
-
-pdf_bytes = gerar_pdf_comparativo(
-    styled,
-    {
-        "valor_inicial": formata_moeda(valor_inicial),
-        "data_inicio": f"{data_inicio:%d/%m/%Y}",
-        "data_fim": f"{data_fim:%d/%m/%Y}",
-        "du": str(DU),
-        "dc": str(DC),
-        "aliquota": formata_pct(ALIQUOTA),
-        "melhor": (
-            f"Melhor alternativa pelo valor líquido: {melhor['Produto']} com "
-            f"{formata_moeda(melhor['Valor Líquido'])} e taxa líquida de "
-            f"{formata_pct(melhor['Taxa Líquida a.a.'])} a.a."
-        ),
-    },
-)
+csv_bytes = df.to_csv(index=False, sep=";", decimal=",").encode("utf-8-sig")
 
 col_csv, col_pdf = st.columns(2)
 with col_csv:
     st.download_button(
         "Baixar resultado em CSV",
-        data=csv.encode("utf-8-sig"),
+        data=csv_bytes,
         file_name="comparativo_lci_cdb_tesouro.csv",
         mime="text/csv",
     )
 with col_pdf:
-    st.download_button(
-        "Baixar resultado em PDF",
-        data=pdf_bytes,
-        file_name="comparativo_lci_cdb_tesouro.pdf",
-        mime="application/pdf",
-    )
+    try:
+        pdf_bytes = pdf_cache(
+            styled,
+            {
+                "valor_inicial": formata_moeda(valor_inicial),
+                "data_inicio": f"{data_inicio:%d/%m/%Y}",
+                "data_fim": f"{data_fim:%d/%m/%Y}",
+                "du": str(DU),
+                "dc": str(DC),
+                "aliquota": formata_pct(ALIQUOTA),
+                "melhor": (
+                    f"Melhor alternativa pelo valor líquido: {melhor['Produto']} com "
+                    f"{formata_moeda(melhor['Valor Líquido'])} e taxa líquida de "
+                    f"{formata_pct(melhor['Taxa Líquida a.a.'])} a.a."
+                ),
+            },
+        )
+    except Exception as exc:
+        # O PDF é um extra: uma falha aqui não pode derrubar a comparação inteira.
+        st.caption(f"Não foi possível gerar o PDF nesta configuração. Detalhe: {exc}")
+    else:
+        st.download_button(
+            "Baixar resultado em PDF",
+            data=pdf_bytes,
+            file_name="comparativo_lci_cdb_tesouro.pdf",
+            mime="application/pdf",
+        )

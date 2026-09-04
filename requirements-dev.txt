@@ -1,0 +1,5 @@
+# Dependências apenas de desenvolvimento/CI.
+# Deliberadamente FORA de requirements.txt: o Streamlit Community Cloud instala aquele
+# arquivo no servidor de produção, e pytest ali seria tempo de deploy desperdiçado e
+# superfície de ataque desnecessária.
+pytest==8.4.2
