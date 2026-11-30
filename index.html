@@ -36,9 +36,17 @@
       ];
       const files = Object.fromEntries(ARQUIVOS.map((f) => [f, { url: BASE + f }]));
 
+      // bizdays 1.0.19 (MIT) embutido: o pacote declara pandas<3, mas o Pyodide
+      // só tem pandas 3 — e o bizdays nem importa pandas para os calendários
+      // ANBIMA/B3/Actual. Copiado sem alterações, só para contornar a trava.
+      for (const f of ["__init__.py", "ANBIMA.cal", "B3.cal", "Actual.cal"]) {
+        files["bizdays/" + f] = { url: "./vendor/bizdays/" + f };
+      }
+
       mount(
         {
-          requirements: ["bizdays==1.0.19", "plotly", "reportlab", "requests"],
+          // reportlab 5 exige Pillow >= 13, mais novo que o do Pyodide; a série 4 basta.
+          requirements: ["plotly", "reportlab<5", "requests"],
           entrypoint: "app.py",
           files,
           streamlitConfig: {
