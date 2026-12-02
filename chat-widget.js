@@ -56,10 +56,17 @@
   const campo = painel.querySelector("#ag-texto");
   const enviar = painel.querySelector("#ag-enviar");
 
+  // Transforma **negrito** em negrito de verdade. Primeiro "escapamos" o texto
+  // (< vira &lt;), assim nenhum código HTML vindo da resposta é executado.
+  function formatar(texto) {
+    const seguro = texto.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    return seguro.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+  }
+
   function mostrar(texto, classe) {
     const div = document.createElement("div");
     div.className = "ag-msg " + classe;
-    div.textContent = texto; // textContent (e não innerHTML) evita injeção de código
+    div.innerHTML = formatar(texto);
     caixaMsgs.appendChild(div);
     caixaMsgs.scrollTop = caixaMsgs.scrollHeight;
     return div;
@@ -93,7 +100,7 @@
       const dados = await resp.json();
       if (!resp.ok) throw new Error(dados.erro || "Erro " + resp.status);
 
-      aguarde.textContent = dados.resposta;
+      aguarde.innerHTML = formatar(dados.resposta);
       historico.push({ role: "assistant", content: dados.resposta });
       if (dados.ferramentas?.length) {
         const info = document.createElement("div");
