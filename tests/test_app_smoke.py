@@ -35,13 +35,45 @@ def _roda() -> AppTest:
     return at
 
 
+def _simula(at: AppTest) -> AppTest:
+    """Clica em Simular: o resultado só aparece depois disso."""
+    at.button(key="btn_simular").click().run()
+    return at
+
+
+def _tem_placar(at: AppTest) -> bool:
+    return any("<div class='placar'>" in m.value for m in at.markdown)
+
+
 def test_app_executa_sem_excecao():
     at = _roda()
     assert not at.exception, [str(e) for e in at.exception]
 
 
-def test_app_monta_os_tres_produtos_padrao():
+def test_sem_clicar_em_simular_nao_mostra_resultado():
     at = _roda()
+    assert not at.exception
+    assert len(at.metric) == 0
+    assert not _tem_placar(at)
+    # O quadro de produtos já está visível, com os três produtos padrão.
+    assert at.selectbox(key="p1_tipo").value == "LCI"
+    assert at.selectbox(key="p3_tipo").value == "TESOURO"
+
+
+def test_mexer_nos_dados_depois_de_simular_esconde_o_resultado_antigo():
+    at = _simula(_roda())
+    assert not at.exception, [str(e) for e in at.exception]
+    assert _tem_placar(at)
+    at.text_input(key="p2_rotulo").set_value("CDB Banco X").run()
+    assert not at.exception, [str(e) for e in at.exception]
+    assert not _tem_placar(at)
+    assert any("Clique em Simular" in c.value for c in at.caption)
+    _simula(at)
+    assert _tem_placar(at)
+
+
+def test_app_monta_os_tres_produtos_padrao():
+    at = _simula(_roda())
     assert not at.exception
     rotulos = [m.label for m in at.metric]
     assert any("Dias úteis" in r for r in rotulos)
@@ -49,7 +81,7 @@ def test_app_monta_os_tres_produtos_padrao():
 
 
 def test_app_indica_a_melhor_alternativa():
-    at = _roda()
+    at = _simula(_roda())
     assert not at.exception
     # O veredito agora vem no placar (HTML), não mais num st.success.
     assert any("Melhor alternativa" in m.value for m in at.markdown)
@@ -61,6 +93,7 @@ def test_modo_taxa_liquida_nao_quebra():
     at.run()
     assert not at.exception
     at.radio(key="modo").set_value("Informar taxa líquida desejada").run()
+    _simula(at)
     assert not at.exception, [str(e) for e in at.exception]
 
 
@@ -70,6 +103,7 @@ def test_trajetoria_copom_nao_quebra():
     at.run()
     assert not at.exception
     at.checkbox(key="usar_copom").set_value(True).run()
+    _simula(at)
     assert not at.exception, [str(e) for e in at.exception]
 
 
@@ -83,6 +117,7 @@ def test_rotulo_com_emoji_nao_derruba_o_app():
     at.run()
     assert not at.exception
     at.text_input(key="p1_rotulo").set_value("LCI 🚀 do banco ✅").run()
+    _simula(at)
     assert not at.exception, [str(e) for e in at.exception]
 
 
@@ -93,6 +128,7 @@ def test_atalhos_de_prazo_nao_quebram(prazo):
     assert not at.exception
     at.session_state["prazo"] = prazo
     at.run()
+    _simula(at)
     assert not at.exception, [str(e) for e in at.exception]
 
 
@@ -102,6 +138,7 @@ def test_link_da_simulacao_restaura_os_valores():
     at.run()
     at.text_input(key="valor_inicial_input").set_value("R$ 25.000,00").run()
     at.text_input(key="p2_rotulo").set_value("CDB Banco X").run()
+    _simula(at)
     codigo = at.query_params["s"]
     codigo = codigo[0] if isinstance(codigo, list) else codigo
 
@@ -111,6 +148,8 @@ def test_link_da_simulacao_restaura_os_valores():
     assert not nova.exception, [str(e) for e in nova.exception]
     assert nova.text_input(key="valor_inicial_input").value == "R$ 25.000,00"
     assert nova.text_input(key="p2_rotulo").value == "CDB Banco X"
+    # Abrir o link já simula: o resultado aparece sem clicar no botão.
+    assert _tem_placar(nova)
 
 
 def test_link_corrompido_abre_simulacao_padrao():
