@@ -169,6 +169,7 @@ def test_rodape_com_creditos_fontes_e_avisos_aparece_antes_de_simular():
     assert "inteligência artificial" in textos
     assert "mascarados" in textos
     assert "4389" in textos and "432" in textos and "ANBIMA" in textos
+    assert "https://www.linkedin.com/in/glaucomelo" in textos
 
 
 def test_pdf_do_app_inclui_creditos():

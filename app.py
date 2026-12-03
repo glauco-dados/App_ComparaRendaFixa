@@ -713,7 +713,7 @@ PRAZOS = {"6 meses": 6, "1 ano": 12, "2 anos": 24, "5 anos": 60, "Outra data": N
 AUTOR = "Glauco Vinícius Andrade de Melo"
 ANO_DIREITOS = 2026
 # Endereço do perfil no LinkedIn (https://...). Vazio: o nome aparece sem link.
-LINKEDIN_URL = ""
+LINKEDIN_URL = "https://www.linkedin.com/in/glaucomelo"
 TEXTO_MARCA_CFP = "CFP® é marca registrada da FPSB, usada com autorização da Planejar."
 CREDITOS_TEXTO = f"© {ANO_DIREITOS} {AUTOR}, CFP®. Todos os direitos reservados."
 
