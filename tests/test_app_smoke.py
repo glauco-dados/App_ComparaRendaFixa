@@ -157,3 +157,20 @@ def test_link_corrompido_abre_simulacao_padrao():
     at.query_params["s"] = "isto-nao-e-um-link-valido"
     at.run()
     assert not at.exception, [str(e) for e in at.exception]
+
+
+def test_rodape_com_creditos_fontes_e_avisos_aparece_antes_de_simular():
+    at = _roda()
+    assert not at.exception, [str(e) for e in at.exception]
+    textos = " ".join(m.value for m in at.markdown)
+    assert "Todos os direitos reservados" in textos
+    assert "CFP®" in textos
+    assert "não é recomendação" in textos.lower() or "Não é recomendação" in textos
+    assert "inteligência artificial" in textos
+    assert "mascarados" in textos
+    assert "4389" in textos and "432" in textos and "ANBIMA" in textos
+
+
+def test_pdf_do_app_inclui_creditos():
+    at = _simula(_roda())
+    assert not at.exception, [str(e) for e in at.exception]

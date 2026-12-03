@@ -60,3 +60,27 @@ def test_pdf_sem_produtos_continua_no_formato_simples():
 def test_pdf_com_rendimento_zero_nao_divide_por_zero():
     zerados = [dict(p, rendimento_liquido=0.0, ir=0.0, custodia=0.0) for p in PRODUTOS]
     assert gerar_pdf_comparativo(TABELA, RESUMO, produtos=zerados, faixas_ir=FAIXAS).startswith(b"%PDF")
+
+
+CREDITOS = {
+    "direitos": "© 2026 Glauco Vinícius Andrade de Melo, CFP®. Todos os direitos reservados.",
+    "linkedin": "https://www.linkedin.com/in/exemplo",
+    "linkedin_rotulo": "LinkedIn",
+    "fontes": [("CDI", "Banco Central, série 4389."), ("IR", "Tabela regressiva & cia <b>")],
+    "aviso": "Simulação educativa. Não é recomendação de investimento.",
+    "marca": "CFP® é marca registrada da FPSB, usada com autorização da Planejar.",
+}
+
+
+def test_pdf_com_creditos_fontes_e_link():
+    pdf = gerar_pdf_comparativo(
+        TABELA, RESUMO, produtos=PRODUTOS, explicacao=["x"], faixas_ir=FAIXAS,
+        texto_ir="Prazo de 365 dias.", creditos=CREDITOS,
+    )
+    assert pdf.startswith(b"%PDF")
+    assert b"linkedin.com/in/exemplo" in pdf  # anotação de link na página
+
+
+def test_pdf_com_creditos_sem_linkedin_nao_quebra():
+    sem_link = {**CREDITOS, "linkedin": ""}
+    assert gerar_pdf_comparativo(TABELA, RESUMO, produtos=PRODUTOS, creditos=sem_link).startswith(b"%PDF")
