@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import html
 from datetime import date, timedelta
 from typing import Any
 
@@ -45,10 +46,134 @@ st.set_page_config(page_title="Comparador LCI x CDB x Tesouro", layout="wide")
 TAXA_CUSTODIA_TESOURO_AA_PADRAO = 0.002  # 0,20% a.a.
 
 COR_TIPO_PRODUTO = {
-    "LCI": "#0F9D58",
+    "LCI": "#0B8A4E",
     "CDB": "#005CA9",
-    "TESOURO": "#7C3AED",
+    "TESOURO": "#6D3FD6",
 }
+
+# Tons para quando há mais de um produto do mesmo tipo (ex.: duas ofertas de CDB):
+# o gráfico e o placar continuam dizendo "isto é um CDB" pela família de cor.
+TONS_TIPO_PRODUTO = {
+    "LCI": ["#0B8A4E", "#5DB98A", "#08623A"],
+    "CDB": ["#005CA9", "#5B9BD5", "#003F75"],
+    "TESOURO": ["#6D3FD6", "#A88BEA", "#4B2A9A"],
+}
+
+# =========================================================
+# Identidade visual
+#
+# Só aparência: nada aqui participa de cálculo. As classes .st-key-* são geradas pelo
+# Streamlit a partir do parâmetro key= dos containers, o que deixa o CSS preso a blocos
+# específicos do app e não ao HTML interno do Streamlit, que muda entre versões.
+# =========================================================
+ESTILO_GLOBAL = """
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=Instrument+Sans:wght@400;500;600&display=swap');
+
+:root {
+  --tinta: #17233B;
+  --tinta-suave: #5B6475;
+  --nevoa: #EEF3F7;
+  --linha: #D9E1EA;
+  --cdb: #005CA9;
+}
+
+html, body, .stApp, .stApp :is(p, li, label, input, textarea, button, select, h4, h5, h6, td, th),
+.stApp :is(span, div):not([data-testid="stIconMaterial"]) {
+  font-family: 'Instrument Sans', system-ui, sans-serif;
+}
+/* Os ícones do Streamlit são uma fonte: precisam manter a família própria. */
+[data-testid="stIconMaterial"], .material-symbols-rounded {
+  font-family: 'Material Symbols Rounded' !important;
+}
+.stApp { color: var(--tinta); }
+[data-testid="stMetricValue"], .placar, [data-testid="stDataFrame"] {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Cabeçalho */
+h1, h2, h3, .placar-vencedor, .placar-valor {
+  font-family: 'Bricolage Grotesque', 'Instrument Sans', sans-serif !important;
+  letter-spacing: -0.01em;
+}
+h1 { font-size: clamp(1.9rem, 1.2rem + 2.6vw, 2.9rem) !important; line-height: 1.08 !important; }
+h2, h3 { font-weight: 700 !important; }
+[data-testid="stMainBlockContainer"] { padding-top: 2.5rem; max-width: 64rem; }
+
+/* Faixa com prazo e IR: compacta e sempre lado a lado, inclusive no celular */
+.st-key-resumo [data-testid="stHorizontalBlock"] { flex-wrap: nowrap; gap: 0.75rem; }
+.st-key-resumo [data-testid="stColumn"] { min-width: 0; }
+.st-key-resumo [data-testid="stMetric"] {
+  border-top: 2px solid var(--tinta); padding-top: 0.35rem;
+}
+.st-key-resumo [data-testid="stMetricValue"] { font-size: 1.6rem; }
+.st-key-resumo [data-testid="stMetricLabel"] p { color: var(--tinta-suave); }
+
+/* Aviso que só faz sentido no celular, onde a barra lateral começa fechada */
+.st-key-aviso_celular { display: none; }
+@media (max-width: 640px) {
+  .st-key-aviso_celular { display: block; }
+  [data-testid="stMainBlockContainer"] { padding: 1.25rem 1rem 6rem; }
+  .st-key-resumo [data-testid="stMetricValue"] { font-size: 1.25rem; }
+}
+
+/* Barra lateral */
+[data-testid="stSidebar"] h3 { font-size: 1.05rem !important; }
+
+/* Placar: o resultado principal */
+.placar { margin: 0.25rem 0 0.5rem; }
+.placar p { margin: 0; }
+.placar-veredito { color: var(--tinta-suave); margin: 0 0 0.15rem; font-size: 0.95rem; }
+.placar p.placar-vencedor {
+  font-size: clamp(1.7rem, 1.1rem + 2.4vw, 2.6rem); font-weight: 700;
+  line-height: 1.05; margin: 0;
+}
+.placar p.placar-valor { font-size: 1.35rem; font-weight: 500; line-height: 1.3; margin: 0.25rem 0 1.25rem; }
+.placar-valor span { font-family: 'Instrument Sans', sans-serif; font-size: 0.95rem; color: var(--tinta-suave); }
+.placar ol { list-style: none; padding: 0 !important; margin: 0 !important; counter-reset: pos; }
+.placar li {
+  counter-increment: pos; display: grid; gap: 0.15rem 0.9rem;
+  grid-template-columns: 1.6rem minmax(0, 1fr) auto;
+  padding: 0.7rem 0; margin: 0 !important; border-top: 1px solid var(--linha);
+}
+.placar li::before {
+  content: counter(pos) "º"; grid-row: 1 / span 3; color: var(--tinta-suave);
+  font-weight: 600; padding-top: 0.05rem;
+}
+.placar-nome { font-weight: 600; overflow-wrap: anywhere; }
+.placar-liquido { font-weight: 600; text-align: right; white-space: nowrap; }
+.placar-barra { grid-column: 2 / span 2; height: 0.55rem; background: var(--nevoa); border-radius: 2px; }
+.placar-barra i { display: block; height: 100%; border-radius: 2px; }
+.placar-detalhe { grid-column: 2 / span 2; font-size: 0.85rem; line-height: 1.45; color: var(--tinta-suave); }
+.placar-diferenca { font-weight: 600; color: var(--tinta); }
+
+/* Cartões de produto: a cor da borda diz o tipo */
+[class*="st-key-produto_"] { border-left-width: 5px !important; }
+</style>
+"""
+
+
+def html_moeda(valor: float) -> str:
+    """Moeda para HTML: o '$' vira entidade, senão o Markdown do Streamlit lê
+    'R$ 1 ... R$ 2' como fórmula LaTeX e some com os valores."""
+    return html.escape(formata_moeda(valor)).replace("$", "&#36;")
+
+
+def md_moeda(valor: float) -> str:
+    """Moeda para texto Markdown (st.caption, st.markdown) sem virar LaTeX."""
+    return formata_moeda(valor).replace("$", "\\$")
+
+
+def cores_por_rotulo(cards: list[dict[str, Any]]) -> dict[str, str]:
+    """Uma cor por produto, na família de cor do tipo (verde LCI, azul CDB, roxo Tesouro)."""
+    usados: dict[str, int] = {}
+    cores = {}
+    for card in cards:
+        tons = TONS_TIPO_PRODUTO.get(card["tipo"], TONS_TIPO_PRODUTO["CDB"])
+        n = usados.get(card["tipo"], 0)
+        cores[card["rotulo"]] = tons[n % len(tons)]
+        usados[card["tipo"]] = n + 1
+    return cores
 
 MESES_PT_ABREV = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"]
 
@@ -280,14 +405,18 @@ def input_taxa_bruta_tesouro(coluna, produto_tesouro: str, key_prefix: str) -> f
 # =========================================================
 # Interface Streamlit
 # =========================================================
+st.markdown(ESTILO_GLOBAL, unsafe_allow_html=True)
+
 st.title("Comparador LCI x CDB x Tesouro Direto")
 st.caption(
-    "Comparação de rentabilidade líquida com calendário financeiro ANBIMA, "
-    "IR regressivo e taxa de custódia do Tesouro Direto."
+    "Veja quanto sobra no bolso em cada aplicação, já descontados o IR regressivo e a "
+    "custódia do Tesouro, contando os dias úteis pelo calendário ANBIMA."
 )
+with st.container(key="aviso_celular"):
+    st.info("Valor, datas e modo de comparação ficam no menu **»** no alto, à esquerda.")
 
 with st.sidebar:
-    st.subheader("Parâmetros gerais")
+    st.subheader("Sua aplicação")
 
     if "valor_inicial_input" not in st.session_state:
         st.session_state.valor_inicial_input = formata_moeda(100000.0)
@@ -425,11 +554,11 @@ except Exception as exc:
 DC = dias_corridos(data_inicio, data_fim)
 ALIQUOTA = aliquota_ir(DC)
 
-k1, k2, k3, k4 = st.columns(4)
-k1.metric("Dias corridos", DC)
-k2.metric("Dias úteis", DU)
-k3.metric("Alíquota IR", formata_pct(ALIQUOTA))
-k4.metric("Calendário", calendario_nome)
+with st.container(key="resumo"):
+    k1, k2, k3 = st.columns(3)
+    k1.metric("Dias corridos", DC)
+    k2.metric("Dias úteis", DU, help=f"Calendário {calendario_nome}, base de 252 dias úteis por ano.")
+    k3.metric("Alíquota IR", formata_pct(ALIQUOTA), help="CDB e Tesouro. A LCI é isenta para pessoa física.")
 
 if DU <= 0:
     st.warning("Informe uma data final posterior à data inicial.")
@@ -438,6 +567,11 @@ if DU <= 0:
 trajetoria_cdi_global = (
     constroi_trajetoria_cdi(trajetoria_selic, busca_cdi_aa()) if trajetoria_selic else None
 )
+
+# O placar aparece logo abaixo do resumo, antes dos cartões de produto, para que a
+# resposta fique visível sem rolar a página. É preenchido mais abaixo, depois do cálculo.
+st.subheader("Resultado")
+area_placar = st.container()
 
 st.subheader("Produtos comparados")
 
@@ -449,7 +583,7 @@ if "produtos" not in st.session_state:
     ]
     st.session_state.proximo_id_produto = 4
 
-if st.button("+ Adicionar produto"):
+if st.button("Adicionar produto", icon=":material/add:"):
     novo_id = st.session_state.proximo_id_produto
     st.session_state.produtos.append({"id": novo_id, "tipo": "CDB"})
     st.session_state.proximo_id_produto = novo_id + 1
@@ -460,7 +594,7 @@ for produto in st.session_state.produtos:
     pid = produto["id"]
     key_prefix = f"p{pid}"
 
-    with st.container(border=True):
+    with st.container(border=True, key=f"produto_{pid}"):
         c_tipo, c_rotulo, c_del = st.columns([1, 2.5, 0.7])
         tipo = c_tipo.selectbox(
             "Tipo",
@@ -501,7 +635,10 @@ for produto in st.session_state.produtos:
 
         c_del.markdown("&nbsp;")
         pode_remover = len(st.session_state.produtos) > 1
-        if c_del.button("Remover", key=f"{key_prefix}_remove", disabled=not pode_remover):
+        if c_del.button(
+            "Remover", key=f"{key_prefix}_remove", disabled=not pode_remover,
+            type="tertiary", icon=":material/close:",
+        ):
             st.session_state.produtos = [p for p in st.session_state.produtos if p["id"] != pid]
             st.rerun()
 
@@ -585,59 +722,85 @@ resultados = [
 df = pd.DataFrame(resultados).sort_values("Valor Líquido", ascending=False).reset_index(drop=True)
 tipo_por_rotulo = {card["rotulo"]: card["tipo"] for card in cards}
 
-st.subheader("Resultado comparativo")
+cor_por_rotulo = cores_por_rotulo(cards)
+
+# Borda colorida de cada cartão de produto conforme o tipo escolhido.
+st.markdown(
+    "<style>"
+    + "".join(
+        f".st-key-produto_{card['id']}{{border-left-color:{cor_por_rotulo[card['rotulo']]} !important;}}"
+        for card in cards
+    )
+    + "</style>",
+    unsafe_allow_html=True,
+)
 
 melhor = df.iloc[0]
-for _, linha in df.iterrows():
-    tipo_linha = tipo_por_rotulo.get(linha["Produto"], "CDB")
-    cor = COR_TIPO_PRODUTO.get(tipo_linha, "#005CA9")
-    rentabilidade = (linha["Rendimento Líquido"] / valor_inicial) if valor_inicial else 0.0
-    eh_melhor = linha["Produto"] == melhor["Produto"]
-
-    with st.container(border=True):
-        titulo = linha["Produto"] + ("  🏆 Melhor opção" if eh_melhor else "")
-        st.markdown(
-            f"<div style='background:{cor};color:#FFFFFF;padding:0.5rem 1rem;"
-            f"border-radius:0.4rem;font-weight:600;margin-bottom:0.75rem;'>{titulo}</div>",
-            unsafe_allow_html=True,
-        )
-
-        c1, c2 = st.columns(2)
-        c1.metric("Valor Líquido", formata_moeda(linha["Valor Líquido"]))
-        c2.metric("Rendimento Líquido", formata_moeda(linha["Rendimento Líquido"]))
-
-        st.caption(f"Rentabilidade líquida no período: {formata_pct(rentabilidade)}")
-        st.progress(min(max(rentabilidade, 0.0), 1.0))
-
-        det1, det2, det3 = st.columns(3)
-        det1.caption(f"Valor investido: {formata_moeda(valor_inicial)}")
-        det2.caption(f"Rendimento bruto: {formata_moeda(linha['Rendimento Bruto'])}")
-        det3.caption(f"Taxa líquida a.a.: {formata_pct(linha['Taxa Líquida a.a.'])}")
-
-        if linha["IR"] > 0 or linha["Custódia B3"] > 0:
-            deducoes = []
-            if linha["IR"] > 0:
-                deducoes.append(f"IR ({formata_pct(linha['IR %'])}): -{formata_moeda(linha['IR'])}")
-            if linha["Custódia B3"] > 0:
-                deducoes.append(f"Custódia B3: -{formata_moeda(linha['Custódia B3'])}")
-            st.caption(" · ".join(deducoes))
-
-styled = df.copy()
-for c in ["Taxa Bruta a.a.", "Taxa Líquida a.a.", "IR %"]:
-    styled[c] = styled[c].map(formata_pct)
-for c in ["Valor Bruto", "Rendimento Bruto", "IR", "Custódia B3", "Valor Líquido", "Rendimento Líquido"]:
-    styled[c] = styled[c].map(formata_moeda)
-
-with st.expander("Ver tabela comparativa completa"):
-    st.dataframe(styled, width="stretch", hide_index=True)
-
-st.success(
+frase_melhor = (
     f"Melhor alternativa pelo valor líquido: {melhor['Produto']} com "
     f"{formata_moeda(melhor['Valor Líquido'])} e taxa líquida de "
     f"{formata_pct(melhor['Taxa Líquida a.a.'])} a.a."
 )
 
-st.subheader("Gráficos")
+
+def _linha_placar(linha: pd.Series) -> str:
+    cor = cor_por_rotulo.get(linha["Produto"], COR_TIPO_PRODUTO["CDB"])
+    maior_rendimento = melhor["Rendimento Líquido"]
+    proporcao = linha["Rendimento Líquido"] / maior_rendimento if maior_rendimento > 0 else 0.0
+    largura = min(max(proporcao, 0.0), 1.0) * 100
+    rentabilidade = (linha["Rendimento Líquido"] / valor_inicial) if valor_inicial else 0.0
+
+    diferenca = melhor["Valor Líquido"] - linha["Valor Líquido"]
+    if linha["Produto"] == melhor["Produto"]:
+        comparacao = "<span class='placar-diferenca'>melhor opção</span>"
+    else:
+        comparacao = f"<span class='placar-diferenca'>{html_moeda(diferenca)} a menos</span>"
+
+    partes = [
+        f"rendeu {formata_pct(rentabilidade)} no período",
+        f"{formata_pct(linha['Taxa Líquida a.a.'])} a.a. líquido",
+    ]
+    if linha["IR"] > 0:
+        partes.append(f"IR de {html_moeda(linha['IR'])}")
+    if linha["Custódia B3"] > 0:
+        partes.append(f"custódia de {html_moeda(linha['Custódia B3'])}")
+
+    return (
+        "<li>"
+        f"<span class='placar-nome'>{html.escape(linha['Produto'])}</span>"
+        f"<span class='placar-liquido'>{html_moeda(linha['Valor Líquido'])}</span>"
+        f"<span class='placar-barra' role='presentation'><i style='width:{largura:.1f}%;background:{cor}'></i></span>"
+        f"<span class='placar-detalhe'>{comparacao}, {', '.join(partes)}</span>"
+        "</li>"
+    )
+
+
+with area_placar:
+    cor_melhor = cor_por_rotulo.get(melhor["Produto"], COR_TIPO_PRODUTO["CDB"])
+    st.markdown(
+        "<div class='placar'>"
+        # Frase completa para leitores de tela; visualmente o placar já diz o mesmo.
+        f"<p class='placar-veredito' aria-label='{html.escape(frase_melhor)}'>"
+        f"Aplicando {html_moeda(valor_inicial)} de {data_inicio:%d/%m/%Y} a {data_fim:%d/%m/%Y}, "
+        "a melhor opção é</p>"
+        f"<p class='placar-vencedor' style='color:{cor_melhor}'>{html.escape(melhor['Produto'])}</p>"
+        f"<p class='placar-valor'>{html_moeda(melhor['Valor Líquido'])} "
+        "<span>no resgate, já descontados IR e custódia</span></p>"
+        "<ol>" + "".join(_linha_placar(linha) for _, linha in df.iterrows()) + "</ol>"
+        "</div>",
+        unsafe_allow_html=True,
+    )
+
+    styled = df.copy()
+    for c in ["Taxa Bruta a.a.", "Taxa Líquida a.a.", "IR %"]:
+        styled[c] = styled[c].map(formata_pct)
+    for c in ["Valor Bruto", "Rendimento Bruto", "IR", "Custódia B3", "Valor Líquido", "Rendimento Líquido"]:
+        styled[c] = styled[c].map(formata_moeda)
+
+    with st.expander("Ver tabela comparativa completa"):
+        st.dataframe(styled, width="stretch", hide_index=True)
+
+st.subheader("Evolução do valor líquido")
 
 serie = serie_temporal_cache(
     valor_inicial=valor_inicial,
@@ -659,19 +822,28 @@ for nome_produto, grupo in serie.groupby("Produto", sort=False):
             y=grupo["Valor Líquido"],
             name=nome_produto,
             mode="lines",
-            line=dict(width=1.8, shape="spline", smoothing=0.6),
+            line=dict(width=2.2, shape="spline", smoothing=0.6, color=cor_por_rotulo.get(nome_produto)),
             hovertemplate="R$ %{y:,.2f}<extra></extra>",
         )
     )
 
 topo_eixo = serie["Valor Líquido"].max() * 1.005 if not serie.empty else valor_inicial + 1
 fig_valor_liquido.update_layout(
-    height=420,
+    height=400,
     hovermode="x unified",
-    legend_title_text="Produto",
-    margin=dict(l=10, r=10, t=10, b=10),
-    yaxis=dict(title="Valor Líquido (R$)", range=[valor_inicial, topo_eixo], tickformat=",.2f"),
-    xaxis=dict(title="Data", tickmode="array", tickvals=tickvals, ticktext=ticktext, hoverformat="%d/%m/%Y"),
+    separators=",.",
+    font=dict(family="Instrument Sans, system-ui, sans-serif", color="#17233B"),
+    legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0, title_text=""),
+    margin=dict(l=10, r=10, t=40, b=10),
+    plot_bgcolor="#FFFFFF",
+    yaxis=dict(
+        title="Valor líquido (R$)", range=[valor_inicial, topo_eixo], tickformat=",.0f",
+        gridcolor="#EEF3F7", zeroline=False,
+    ),
+    xaxis=dict(
+        tickmode="array", tickvals=tickvals, ticktext=ticktext, hoverformat="%d/%m/%Y",
+        showgrid=False, linecolor="#D9E1EA",
+    ),
 )
 st.plotly_chart(fig_valor_liquido, width="stretch")
 
@@ -809,11 +981,7 @@ with col_pdf:
                 "du": str(DU),
                 "dc": str(DC),
                 "aliquota": formata_pct(ALIQUOTA),
-                "melhor": (
-                    f"Melhor alternativa pelo valor líquido: {melhor['Produto']} com "
-                    f"{formata_moeda(melhor['Valor Líquido'])} e taxa líquida de "
-                    f"{formata_pct(melhor['Taxa Líquida a.a.'])} a.a."
-                ),
+                "melhor": frase_melhor,
             },
         )
     except Exception as exc:

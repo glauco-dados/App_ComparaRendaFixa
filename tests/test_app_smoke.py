@@ -51,7 +51,8 @@ def test_app_monta_os_tres_produtos_padrao():
 def test_app_indica_a_melhor_alternativa():
     at = _roda()
     assert not at.exception
-    assert any("Melhor alternativa" in s.value for s in at.success)
+    # O veredito agora vem no placar (HTML), não mais num st.success.
+    assert any("Melhor alternativa" in m.value for m in at.markdown)
 
 
 def test_modo_taxa_liquida_nao_quebra():
