@@ -172,6 +172,10 @@ ul.lista-produtos li i { width: 0.7rem; height: 0.7rem; border-radius: 2px; disp
   font-weight: 600; padding-top: 0.05rem;
 }
 .placar-nome { font-weight: 600; overflow-wrap: anywhere; }
+.placar-taxa {
+  display: block; font-weight: 500; font-size: 0.85rem; color: var(--tinta-suave);
+}
+.placar .placar-taxa-vencedor { color: var(--tinta-suave); font-size: 0.95rem; margin: -0.1rem 0 0.2rem; }
 .placar-liquido { font-weight: 600; text-align: right; white-space: nowrap; }
 .placar-barra { grid-column: 2 / span 2; height: 0.55rem; background: var(--nevoa); border-radius: 2px; }
 .placar-barra i { display: block; height: 100%; border-radius: 2px; }
@@ -1084,6 +1088,9 @@ frase_melhor = (
 )
 
 
+taxa_por_rotulo = {card["rotulo"]: descreve_taxa(card, modo) for card in cards}
+
+
 def _linha_placar(linha: pd.Series) -> str:
     cor = cor_por_rotulo.get(linha["Produto"], COR_TIPO_PRODUTO["CDB"])
     maior_rendimento = melhor["Rendimento Líquido"]
@@ -1108,7 +1115,8 @@ def _linha_placar(linha: pd.Series) -> str:
 
     return (
         "<li>"
-        f"<span class='placar-nome'>{html.escape(linha['Produto'])}</span>"
+        f"<span class='placar-nome'>{html.escape(linha['Produto'])}"
+        f"<span class='placar-taxa'>{html.escape(taxa_por_rotulo.get(linha['Produto'], ''))}</span></span>"
         f"<span class='placar-liquido'>{html_moeda(linha['Valor Líquido'])}</span>"
         f"<span class='placar-barra' role='presentation'><i style='width:{largura:.1f}%;background:{cor}'></i></span>"
         f"<span class='placar-detalhe'>{comparacao}, {', '.join(partes)}</span>"
@@ -1199,6 +1207,7 @@ with area_placar:
         f"Aplicando {html_moeda(valor_inicial)} de {data_inicio:%d/%m/%Y} a {data_fim:%d/%m/%Y}, "
         "a melhor opção é</p>"
         f"<p class='placar-vencedor' style='color:{cor_melhor}'>{html.escape(melhor['Produto'])}</p>"
+        f"<p class='placar-taxa-vencedor'>{html.escape(taxa_por_rotulo.get(melhor['Produto'], ''))}</p>"
         f"<p class='placar-valor'>{html_moeda(melhor['Valor Líquido'])} "
         "<span>no resgate, já descontados IR e custódia</span></p>"
         "<ol>" + "".join(_linha_placar(linha) for _, linha in df.iterrows()) + "</ol>"
