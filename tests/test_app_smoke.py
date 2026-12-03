@@ -60,7 +60,7 @@ def test_modo_taxa_liquida_nao_quebra():
     at = AppTest.from_file(APP, default_timeout=TIMEOUT_S)
     at.run()
     assert not at.exception
-    at.sidebar.radio[1].set_value("Informar taxa líquida desejada").run()
+    at.radio(key="modo").set_value("Informar taxa líquida desejada").run()
     assert not at.exception, [str(e) for e in at.exception]
 
 
@@ -69,7 +69,7 @@ def test_trajetoria_copom_nao_quebra():
     at = AppTest.from_file(APP, default_timeout=TIMEOUT_S)
     at.run()
     assert not at.exception
-    at.sidebar.checkbox[1].set_value(True).run()
+    at.checkbox(key="usar_copom").set_value(True).run()
     assert not at.exception, [str(e) for e in at.exception]
 
 
@@ -83,4 +83,38 @@ def test_rotulo_com_emoji_nao_derruba_o_app():
     at.run()
     assert not at.exception
     at.text_input(key="p1_rotulo").set_value("LCI 🚀 do banco ✅").run()
+    assert not at.exception, [str(e) for e in at.exception]
+
+
+@pytest.mark.parametrize("prazo", ["6 meses", "2 anos", "5 anos", "Outra data"])
+def test_atalhos_de_prazo_nao_quebram(prazo):
+    at = AppTest.from_file(APP, default_timeout=TIMEOUT_S)
+    at.run()
+    assert not at.exception
+    at.session_state["prazo"] = prazo
+    at.run()
+    assert not at.exception, [str(e) for e in at.exception]
+
+
+def test_link_da_simulacao_restaura_os_valores():
+    """O parâmetro ?s= gerado numa sessão reabre a mesma simulação em outra."""
+    at = AppTest.from_file(APP, default_timeout=TIMEOUT_S)
+    at.run()
+    at.text_input(key="valor_inicial_input").set_value("R$ 25.000,00").run()
+    at.text_input(key="p2_rotulo").set_value("CDB Banco X").run()
+    codigo = at.query_params["s"]
+    codigo = codigo[0] if isinstance(codigo, list) else codigo
+
+    nova = AppTest.from_file(APP, default_timeout=TIMEOUT_S)
+    nova.query_params["s"] = codigo
+    nova.run()
+    assert not nova.exception, [str(e) for e in nova.exception]
+    assert nova.text_input(key="valor_inicial_input").value == "R$ 25.000,00"
+    assert nova.text_input(key="p2_rotulo").value == "CDB Banco X"
+
+
+def test_link_corrompido_abre_simulacao_padrao():
+    at = AppTest.from_file(APP, default_timeout=TIMEOUT_S)
+    at.query_params["s"] = "isto-nao-e-um-link-valido"
+    at.run()
     assert not at.exception, [str(e) for e in at.exception]
