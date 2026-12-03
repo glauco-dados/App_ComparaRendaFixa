@@ -545,6 +545,8 @@ def restaura_simulacao() -> None:
             except (TypeError, ValueError):
                 continue
         st.session_state[chave] = valor
+    # Quem abre um link compartilhado quer ver o resultado sem precisar clicar em Simular.
+    st.session_state._simular_auto = True
 
 
 # =========================================================
@@ -721,13 +723,16 @@ st.caption(
 )
 
 area_perguntas = st.container(border=True, key="perguntas")
-area_resumo = st.container(key="resumo")
-st.subheader("Resultado")
-area_placar = st.container()
-st.subheader("Produtos comparados")
-area_lista_produtos = st.container()
+st.subheader("Escolha o que comparar")
+st.caption(
+    "Para cada produto, informe o tipo, como ele rende e a taxa que o banco oferece. "
+    "Depois clique em Simular."
+)
 area_produtos = st.container()
 area_avancado = st.container()
+area_botao = st.container(key="botao_simular")
+area_resumo = st.container(key="resumo")
+area_placar = st.container()
 area_graficos = st.container()
 area_final = st.container()
 
@@ -772,9 +777,9 @@ with area_perguntas:
         data_fim = (pd.Timestamp(data_inicio) + pd.DateOffset(months=meses)).date()
 
     mostrar_tudo = st.toggle(
-        "Mostrar todos os ajustes",
+        "Mostrar opções avançadas",
         key="mostrar_tudo",
-        help="Abre de uma vez as taxas de cada produto e as opções avançadas.",
+        help="Abre as opções de custódia, taxa líquida desejada e cenário do Copom.",
     )
 
 # ---------- Opções avançadas (lidas antes dos produtos, exibidas depois deles) ----------
@@ -887,17 +892,6 @@ except Exception as exc:
 DC = dias_corridos(data_inicio, data_fim)
 ALIQUOTA = aliquota_ir(DC)
 
-with area_resumo:
-    k1, k2, k3 = st.columns(3)
-    k1.metric("Dias corridos", DC, help=f"De {data_inicio:%d/%m/%Y} a {data_fim:%d/%m/%Y}.")
-    k2.metric(
-        "Dias úteis", DU,
-        help=f"Os juros rendem só em dias úteis. Calendário {calendario_nome}, base de 252 dias por ano.",
-    )
-    k3.metric("Alíquota IR", formata_pct(ALIQUOTA), help="Vale para CDB e Tesouro. A LCI é isenta para pessoa física.")
-    if DU > 0:
-        st.markdown(regua_ir_html(DC), unsafe_allow_html=True)
-
 if DU <= 0:
     with area_placar:
         st.warning("A data do resgate precisa ser depois da data da aplicação.")
@@ -910,7 +904,7 @@ trajetoria_cdi_global = (
 # ---------- Produtos ----------
 cards: list[dict[str, Any]] = []
 with area_produtos:
-    with st.expander("Ajustar produtos e taxas", expanded=mostrar_tudo):
+    with st.container():
         for produto in st.session_state.produtos:
             pid = produto["id"]
             key_prefix = f"p{pid}"
@@ -1032,6 +1026,44 @@ with area_produtos:
             st.session_state.proximo_id_produto = novo_id + 1
             st.rerun()
 
+# ---------- Botão Simular ----------
+# O resultado só aparece depois do clique. Guardamos a "assinatura" dos dados no momento do clique:
+# se a pessoa mexer em qualquer campo depois, o resultado antigo some e o botão pede para simular de novo.
+_extras_copom = {
+    k: v for k, v in st.session_state.items()
+    if (k == "usar_copom" or k.startswith("copom_")) and _valor_simples(v)
+}
+assinatura_atual = codifica_simulacao() + "|" + json.dumps(_extras_copom, sort_keys=True, default=str)
+
+with area_botao:
+    clicou = st.button("Simular", type="primary", icon=":material/play_arrow:", key="btn_simular")
+if st.session_state.pop("_simular_auto", False):
+    clicou = True
+if clicou:
+    st.session_state.sim_assinatura = assinatura_atual
+
+if st.session_state.get("sim_assinatura") != assinatura_atual:
+    with area_botao:
+        if "sim_assinatura" in st.session_state:
+            st.caption("Você mudou algum dado. Clique em Simular para atualizar o resultado.")
+        else:
+            st.caption("Confira os produtos e as taxas e clique em Simular para ver o resultado.")
+    st.stop()
+
+with area_resumo:
+    k1, k2, k3 = st.columns(3)
+    k1.metric("Dias corridos", DC, help=f"De {data_inicio:%d/%m/%Y} a {data_fim:%d/%m/%Y}.")
+    k2.metric(
+        "Dias úteis", DU,
+        help=f"Os juros rendem só em dias úteis. Calendário {calendario_nome}, base de 252 dias por ano.",
+    )
+    k3.metric("Alíquota IR", formata_pct(ALIQUOTA), help="Vale para CDB e Tesouro. A LCI é isenta para pessoa física.")
+    if DU > 0:
+        st.markdown(regua_ir_html(DC), unsafe_allow_html=True)
+
+with area_placar:
+    st.subheader("Resultado")
+
 rotulos_finais = rotulos_unicos([card["rotulo"] for card in cards])
 for card, rotulo_final in zip(cards, rotulos_finais):
     card["rotulo"] = rotulo_final
@@ -1066,19 +1098,6 @@ st.markdown(
     + "</style>",
     unsafe_allow_html=True,
 )
-
-# Lista curta do que está sendo comparado, visível mesmo com o ajuste fechado.
-with area_lista_produtos:
-    st.markdown(
-        "<ul class='lista-produtos'>"
-        + "".join(
-            f"<li><i style='background:{cor_por_rotulo[card['rotulo']]}'></i>"
-            f"<b>{html.escape(card['rotulo'])}</b> {html.escape(descreve_taxa(card, modo))}</li>"
-            for card in cards
-        )
-        + "</ul>",
-        unsafe_allow_html=True,
-    )
 
 melhor = df.iloc[0]
 frase_melhor = (
