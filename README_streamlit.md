@@ -1,4 +1,4 @@
-# Comparador LCI x CDB x Tesouro Direto
+# Bússola da Renda Fixa
 
 Aplicação em Streamlit para comparar alternativas de renda fixa no mercado brasileiro, usando calendário financeiro via `bizdays`.
 

@@ -46,7 +46,7 @@ from core.serie import serie_temporal_valor_liquido
 from data.bcb import VAR_OFFLINE, busca_cdi_aa, busca_selic_meta_aa, diagnostico, modo_offline
 from report.pdf import gerar_pdf_comparativo
 
-st.set_page_config(page_title="Comparador LCI x CDB x Tesouro", layout="wide")
+st.set_page_config(page_title="Bússola da Renda Fixa", layout="wide")
 
 TAXA_CUSTODIA_TESOURO_AA_PADRAO = 0.002  # 0,20% a.a.
 
@@ -784,10 +784,10 @@ restaura_simulacao()
 
 st.markdown(ESTILO_GLOBAL, unsafe_allow_html=True)
 
-st.title("Comparador LCI x CDB x Tesouro Direto")
+st.title("Bússola da Renda Fixa")
 st.caption(
-    "Veja quanto sobra no bolso em cada aplicação, já descontados o IR e a custódia do "
-    "Tesouro. É uma simulação, não uma recomendação de investimento."
+    "Compare LCI, CDB e Tesouro Direto depois do IR. Veja quanto sobra no bolso em cada aplicação, "
+    "já descontados o IR e a custódia do Tesouro. É uma simulação, não uma recomendação de investimento."
 )
 
 area_perguntas = st.container(border=True, key="perguntas")
@@ -1430,7 +1430,7 @@ with area_final:
         st.download_button(
             "Baixar resultado em CSV",
             data=csv_bytes,
-            file_name="comparativo_lci_cdb_tesouro.csv",
+            file_name="bussola_renda_fixa.csv",
             mime="text/csv",
             icon=":material/table:",
         )
@@ -1504,7 +1504,7 @@ with area_final:
             st.download_button(
                 "Baixar resultado em PDF",
                 data=pdf_bytes,
-                file_name="comparativo_lci_cdb_tesouro.pdf",
+                file_name="bussola_renda_fixa.pdf",
                 mime="application/pdf",
                 icon=":material/picture_as_pdf:",
             )
