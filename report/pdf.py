@@ -306,7 +306,7 @@ def _faz_rodape(creditos: dict[str, Any] | None):
         canvas.setFillColor(TINTA_SUAVE)
         canvas.drawString(
             MARGEM + 6, 9 * mm,
-            "Simulação gerada pelo Comparador LCI x CDB x Tesouro Direto. Não é recomendação de investimento.",
+            "Simulação gerada pela Bússola da Renda Fixa. Não é recomendação de investimento.",
         )
         canvas.drawRightString(LARGURA_PAGINA - MARGEM - 6, 9 * mm, f"Página {doc.page}")
         if creditos and creditos.get("direitos"):
@@ -358,15 +358,15 @@ def gerar_pdf_comparativo(
     """
     buffer = BytesIO()
     doc = SimpleDocTemplate(
-        buffer, pagesize=A4, title="Comparativo LCI x CDB x Tesouro",
+        buffer, pagesize=A4, title="Bússola da Renda Fixa: comparativo",
         leftMargin=MARGEM, rightMargin=MARGEM, topMargin=14 * mm, bottomMargin=16 * mm,
     )
 
     elementos: list = [
-        Paragraph("Comparador LCI x CDB x Tesouro Direto", E_TITULO),
+        Paragraph("Bússola da Renda Fixa", E_TITULO),
         Paragraph(
             _paragrafo(
-                f"Quanto sobra no bolso em cada aplicação, já descontados IR e custódia. "
+                f"Compare LCI, CDB e Tesouro Direto depois do IR. Quanto sobra no bolso em cada aplicação, já descontados IR e custódia. "
                 f"Gerado em {date.today():%d/%m/%Y}."
             ),
             E_SUBTITULO,

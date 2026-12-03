@@ -175,3 +175,9 @@ def test_rodape_com_creditos_fontes_e_avisos_aparece_antes_de_simular():
 def test_pdf_do_app_inclui_creditos():
     at = _simula(_roda())
     assert not at.exception, [str(e) for e in at.exception]
+
+
+def test_titulo_da_pagina_e_bussola_da_renda_fixa():
+    at = _roda()
+    assert not at.exception, [str(e) for e in at.exception]
+    assert [t.value for t in at.title] == ["Bússola da Renda Fixa"]

@@ -1,6 +1,6 @@
-# Comparador LCI x CDB x Tesouro Direto
+# Bússola da Renda Fixa
 
-Compara quanto sobra no bolso (rentabilidade líquida de IR e custódia) em LCI, CDB e Tesouro Direto.
+Compare LCI, CDB e Tesouro Direto depois do IR. Compara quanto sobra no bolso (rentabilidade líquida de IR e custódia) em LCI, CDB e Tesouro Direto.
 Site: https://glauco-dados.github.io/App_ComparaRendaFixa/
 
 Detalhes de funcionamento e publicação: veja `README_streamlit.md`.
