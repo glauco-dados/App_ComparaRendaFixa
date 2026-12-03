@@ -12,7 +12,8 @@ Aplicação em Streamlit para comparar alternativas de renda fixa no mercado bra
 - Aplica IR regressivo para CDB e Tesouro.
 - Considera taxa de custódia B3 para Tesouro Direto.
 - Permite aplicar a isenção de custódia de até R$ 10 mil para Tesouro Selic.
-- Mostra a "Equivalência em relação à LCI": a taxa bruta que cada outro produto precisaria oferecer para igualar a taxa líquida da LCI, sempre traduzida para o indexador da LCI (ex.: se a LCI é CDI, CDB e Tesouro aparecem como "% do CDI" e "Selic + spread", mesmo que o Tesouro tenha sido configurado como Prefixado ou IPCA+).
+- Mostra, em "Por que este resultado?", quanto cada produto precisaria pagar (bruto) para empatar com a LCI, no formato do próprio produto (% do CDI, IPCA + X%, Selic + X% ou X% ao ano).
+- O resultado só aparece depois de clicar em **Simular**; ao mudar qualquer dado, é preciso simular de novo. Um link compartilhado já abre simulado.
 - Rótulo de cada produto se atualiza automaticamente ao trocar tipo ou indexador (pode ser personalizado livremente).
 - Parâmetro avançado: trajetória da Selic reunião a reunião do Copom, com ajustes de ±0,25 p.p. por reunião, usada para recalcular as taxas de produtos indexados a CDI e Tesouro Selic (Selic + spread) ao longo do período — em vez de assumir a Selic/CDI constante.
 - Exporta o resultado em CSV e em PDF.

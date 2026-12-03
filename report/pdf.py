@@ -297,16 +297,43 @@ def _tabela_completa(tabela_exibicao: pd.DataFrame) -> Table:
     return tabela
 
 
-def _rodape(canvas, doc) -> None:
-    canvas.saveState()
-    canvas.setFont("Helvetica", 7.5)
-    canvas.setFillColor(TINTA_SUAVE)
-    canvas.drawString(
-        MARGEM + 6, 9 * mm,
-        "Simulação gerada pelo Comparador LCI x CDB x Tesouro Direto. Não é recomendação de investimento.",
-    )
-    canvas.drawRightString(LARGURA_PAGINA - MARGEM - 6, 9 * mm, f"Página {doc.page}")
-    canvas.restoreState()
+def _faz_rodape(creditos: dict[str, Any] | None):
+    """Rodapé de cada página: aviso curto, página e (se houver) os créditos com o link."""
+
+    def _rodape(canvas, doc) -> None:
+        canvas.saveState()
+        canvas.setFont("Helvetica", 7.5)
+        canvas.setFillColor(TINTA_SUAVE)
+        canvas.drawString(
+            MARGEM + 6, 9 * mm,
+            "Simulação gerada pelo Comparador LCI x CDB x Tesouro Direto. Não é recomendação de investimento.",
+        )
+        canvas.drawRightString(LARGURA_PAGINA - MARGEM - 6, 9 * mm, f"Página {doc.page}")
+        if creditos and creditos.get("direitos"):
+            texto = _sanitiza(creditos["direitos"])
+            canvas.drawString(MARGEM + 6, 5.5 * mm, texto)
+            url = str(creditos.get("linkedin") or "")
+            if url.startswith("https://"):
+                rotulo = _sanitiza(creditos.get("linkedin_rotulo") or "LinkedIn")
+                x = LARGURA_PAGINA - MARGEM - 6 - canvas.stringWidth(rotulo, "Helvetica", 7.5)
+                canvas.setFillColor(TINTA)
+                canvas.drawString(x, 5.5 * mm, rotulo)
+                canvas.linkURL(url, (x, 4.5 * mm, LARGURA_PAGINA - MARGEM - 6, 8 * mm), relative=0)
+        canvas.restoreState()
+
+    return _rodape
+
+
+def _bloco_fontes(creditos: dict[str, Any]) -> list:
+    """Seção final: de onde vêm os dados, aviso legal e marca."""
+    itens: list = [Spacer(1, 10), Paragraph("Fontes dos dados e avisos", E_SECAO), Spacer(1, 3)]
+    for titulo, descricao in creditos.get("fontes", []):
+        itens.append(Paragraph(f"<b>{_paragrafo(titulo)}:</b> {_paragrafo(descricao)}", E_SUAVE))
+    if creditos.get("aviso"):
+        itens += [Spacer(1, 4), Paragraph(f"<b>Aviso:</b> {_paragrafo(creditos['aviso'])}", E_SUAVE)]
+    if creditos.get("marca"):
+        itens += [Spacer(1, 2), Paragraph(_paragrafo(creditos["marca"]), E_SUAVE)]
+    return [KeepTogether(itens)]
 
 
 # ---------------------------------------------------------------------------
@@ -319,6 +346,7 @@ def gerar_pdf_comparativo(
     explicacao: Sequence[str] | None = None,
     faixas_ir: Sequence[tuple[int, int, str, str]] | None = None,
     texto_ir: str | None = None,
+    creditos: dict[str, Any] | None = None,
 ) -> bytes:
     """Monta o PDF.
 
@@ -326,6 +354,7 @@ def gerar_pdf_comparativo(
     valor_liquido_fmt, diferenca_fmt, detalhe, rendimento_liquido, rendimento_liquido_fmt,
     ir, custodia.
     Sem `produtos`, o PDF sai só com o resumo e a tabela (formato antigo, compatível).
+    `creditos` (opcional): direitos, linkedin, linkedin_rotulo, fontes [(titulo, descricao)], aviso, marca.
     """
     buffer = BytesIO()
     doc = SimpleDocTemplate(
@@ -382,5 +411,9 @@ def gerar_pdf_comparativo(
 
     elementos += [Paragraph("Tabela completa", E_SECAO), _tabela_completa(tabela_exibicao)]
 
-    doc.build(elementos, onFirstPage=_rodape, onLaterPages=_rodape)
+    if creditos:
+        elementos += _bloco_fontes(creditos)
+
+    rodape = _faz_rodape(creditos)
+    doc.build(elementos, onFirstPage=rodape, onLaterPages=rodape)
     return buffer.getvalue()

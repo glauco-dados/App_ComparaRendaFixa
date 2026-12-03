@@ -146,6 +146,14 @@ h2, h3 { font-weight: 700 !important; }
 .porque p { margin: 0 0 0.35rem; max-width: 68ch; }
 .porque p.porque-titulo { font-weight: 600; margin-bottom: 0.2rem; }
 
+/* Rodapé: créditos, fontes e avisos */
+.rodape { border-top: 1px solid var(--linha, #D9E1EA); margin-top: 2.5rem; padding-top: 1.1rem; font-size: 0.85rem; color: var(--tinta-suave); }
+.rodape p { margin: 0 0 0.6rem; max-width: 80ch; line-height: 1.5; }
+.rodape b { color: var(--tinta); font-weight: 600; }
+.rodape a { color: var(--tinta); text-decoration: underline; text-underline-offset: 2px; }
+.rodape a:focus-visible { outline: 3px solid #F2B33D; outline-offset: 2px; }
+.rodape .creditos { color: var(--tinta); font-size: 0.9rem; margin-top: 0.9rem; }
+
 /* Lista curta dos produtos comparados */
 ul.lista-produtos { list-style: none; padding: 0 !important; margin: 0 0 0.25rem !important; display: flex; flex-wrap: wrap; gap: 0.35rem 1.25rem; }
 ul.lista-produtos li { margin: 0 !important; display: flex; align-items: center; gap: 0.4rem; }
@@ -283,11 +291,12 @@ def pdf_cache(
     explicacao: tuple = (),
     faixas_ir: tuple = (),
     texto_ir: str = "",
+    creditos: dict | None = None,
 ) -> bytes:
     return gerar_pdf_comparativo(
         tabela_exibicao, resumo,
         produtos=[dict(p) for p in produtos], explicacao=list(explicacao),
-        faixas_ir=list(faixas_ir), texto_ir=texto_ir,
+        faixas_ir=list(faixas_ir), texto_ir=texto_ir, creditos=creditos,
     )
 
 
@@ -699,6 +708,65 @@ PRAZOS = {"6 meses": 6, "1 ano": 12, "2 anos": 24, "5 anos": 60, "Outra data": N
 
 
 # =========================================================
+# Créditos, fontes e avisos (texto único usado no site e no PDF)
+# =========================================================
+AUTOR = "Glauco Vinícius Andrade de Melo"
+ANO_DIREITOS = 2026
+# Endereço do perfil no LinkedIn (https://...). Vazio: o nome aparece sem link.
+LINKEDIN_URL = "https://www.linkedin.com/in/glaucomelo"
+TEXTO_MARCA_CFP = "CFP® é marca registrada da FPSB, usada com autorização da Planejar."
+CREDITOS_TEXTO = f"© {ANO_DIREITOS} {AUTOR}, CFP®. Todos os direitos reservados."
+
+FONTES_DADOS = [
+    ("CDI", "Banco Central do Brasil, Sistema Gerenciador de Séries (SGS), série 4389.", "https://dadosabertos.bcb.gov.br"),
+    ("Meta Selic", "Banco Central do Brasil, SGS, série 432.", "https://dadosabertos.bcb.gov.br"),
+    ("Calendário de dias úteis", "Feriados nacionais do calendário ANBIMA.", "https://www.anbima.com.br"),
+    ("Datas das reuniões do Copom", "Calendário divulgado pelo Banco Central; além dele, datas estimadas.", "https://www.bcb.gov.br/controleinflacao/copom"),
+    ("Imposto de renda", "Tabela regressiva de renda fixa (22,5%, 20%, 17,5% e 15%), conforme a Receita Federal.", "https://www.gov.br/receitafederal"),
+    ("Custódia do Tesouro Direto", "Taxa de custódia da B3 e isenção do Tesouro Selic até R$ 10 mil.", "https://www.b3.com.br"),
+]
+AVISO_LEGAL = (
+    "Esta é uma simulação com fins educativos. Não é recomendação de investimento, oferta nem promessa "
+    "de rentabilidade. Confirme as condições reais com a instituição financeira antes de decidir. "
+    "O assistente de chat usa inteligência artificial e pode errar: confira as informações importantes."
+)
+AVISO_PRIVACIDADE = (
+    "O chat guarda as perguntas e as respostas, com e-mail, CPF, CNPJ e telefone mascarados, para "
+    "melhorar o serviço. Não digite dados pessoais."
+)
+
+
+def _linkedin_valido() -> bool:
+    return LINKEDIN_URL.startswith("https://")
+
+
+def creditos_html() -> str:
+    nome = html.escape(AUTOR)
+    if _linkedin_valido():
+        nome = (
+            f"<a href='{html.escape(LINKEDIN_URL, quote=True)}' target='_blank' "
+            f"rel='noopener noreferrer'>{nome}</a>"
+        )
+    return (
+        "<div class='rodape'>"
+        f"<p><b>Aviso:</b> {html.escape(AVISO_LEGAL)}</p>"
+        f"<p><b>Privacidade:</b> {html.escape(AVISO_PRIVACIDADE)}</p>"
+        f"<p class='creditos'>© {ANO_DIREITOS} {nome}, CFP®. Todos os direitos reservados.<br>"
+        f"<span>{html.escape(TEXTO_MARCA_CFP)}</span></p>"
+        "</div>"
+    )
+
+
+def fontes_html() -> str:
+    itens = "".join(
+        f"<li><b>{html.escape(t)}:</b> {html.escape(d)} "
+        f"(<a href='{html.escape(u, quote=True)}' target='_blank' rel='noopener noreferrer'>fonte</a>)</li>"
+        for t, d, u in FONTES_DADOS
+    )
+    return f"<ul>{itens}</ul>"
+
+
+# =========================================================
 # Interface Streamlit
 #
 # A página é montada em "áreas" criadas na ordem visual e preenchidas na ordem do
@@ -735,6 +803,13 @@ area_resumo = st.container(key="resumo")
 area_placar = st.container()
 area_graficos = st.container()
 area_final = st.container()
+area_rodape = st.container(key="rodape_site")
+
+# O rodapé aparece sempre, inclusive antes de clicar em Simular.
+with area_rodape:
+    with st.expander("De onde vêm os dados"):
+        st.markdown(fontes_html(), unsafe_allow_html=True)
+    st.markdown(creditos_html(), unsafe_allow_html=True)
 
 # ---------- Perguntas principais ----------
 with area_perguntas:
@@ -1413,6 +1488,14 @@ with area_final:
                 explicacao=tuple(explicacao_pdf),
                 faixas_ir=faixas_pdf,
                 texto_ir=texto_ir(DC),
+                creditos={
+                    "direitos": CREDITOS_TEXTO,
+                    "linkedin": LINKEDIN_URL if _linkedin_valido() else "",
+                    "linkedin_rotulo": "LinkedIn",
+                    "fontes": [(t, d) for t, d, _u in FONTES_DADOS],
+                    "aviso": AVISO_LEGAL,
+                    "marca": TEXTO_MARCA_CFP,
+                },
             )
         except Exception as exc:
             # O PDF é um extra: uma falha aqui não pode derrubar a comparação inteira.
