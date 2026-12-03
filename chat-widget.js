@@ -1,5 +1,5 @@
 /**
- * chat-widget.js — Botão de chat flutuante para o Comparador de Renda Fixa.
+ * chat-widget.js — Botão de chat flutuante da Bússola da Renda Fixa.
  *
  * Este arquivo roda no NAVEGADOR do visitante. Por isso ele NÃO tem token nenhum:
  * ele só conversa com o Worker, que é quem guarda o token e roda o LangChain.
@@ -55,10 +55,10 @@
   const painel = document.createElement("div");
   painel.id = "ag-painel";
   painel.innerHTML = `
-    <div id="ag-topo">Assistente do Comparador</div>
+    <div id="ag-topo">Assistente da Bússola</div>
     <div id="ag-msgs"></div>
     <form id="ag-form">
-      <input id="ag-texto" maxlength="1000" placeholder="Pergunte como usar o comparador..." autocomplete="off" />
+      <input id="ag-texto" maxlength="1000" placeholder="Pergunte como usar a Bússola..." autocomplete="off" />
       <button id="ag-enviar" type="submit">Enviar</button>
     </form>`;
   document.body.append(botao, painel);
@@ -88,7 +88,7 @@
     painel.classList.toggle("aberto");
     if (painel.classList.contains("aberto")) campo.focus();
   };
-  mostrar("Olá! Posso explicar como usar o comparador, o IR, a custódia do Tesouro e mais.", "ag-bot");
+  mostrar("Olá! Sou o assistente da Bússola da Renda Fixa. Posso explicar como usar o site, o IR, a custódia do Tesouro e mais.", "ag-bot");
   const aviso = document.createElement("div");
   aviso.className = "ag-info";
   aviso.textContent = "As perguntas são guardadas para melhorar o assistente. Não digite dados pessoais.";
