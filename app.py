@@ -1134,43 +1134,17 @@ if cards_lci:
     outros_cards = [card for card in cards if card["id"] != base_lci["id"] and card["tipo"] != "LCI"]
     indexador_lci = base_lci["subtipo"]
 
-    # Tesouro segue o indexador da LCI de referência para a bisseção, como no modelo original
-    # (comparação "traduzida" para a linguagem do indexador da LCI, independentemente do
-    # título específico escolhido para cada card de Tesouro).
-    subtipo_tesouro_ref = None
-    if modo == "Informar taxa bruta":
-        if indexador_lci == "CDI":
-            subtipo_tesouro_ref = "Tesouro Selic"
-        elif indexador_lci == "IPCA+":
-            subtipo_tesouro_ref = "Tesouro IPCA+"
-
-    cdi_aa_ref = None
-    selic_ref = None
-    ipca_ref = None
-
-    if modo == "Informar taxa bruta" and indexador_lci == "CDI":
-        cdi_aa_ref = busca_cdi_aa()
-        if cdi_aa_ref is None:
-            manual_key = f"{base_key_prefix}_cdi_manual"
-            if manual_key in st.session_state:
-                cdi_aa_ref = pct_to_decimal(st.session_state[manual_key])
-
-        selic_ref = busca_selic_meta_aa()
-        if selic_ref is None:
-            for card in outros_cards:
-                manual_key = f"p{card['id']}_tesouro_selic_taxa"
-                if manual_key in st.session_state:
-                    selic_ref = pct_to_decimal(st.session_state[manual_key])
-                    break
-    elif modo == "Informar taxa bruta" and indexador_lci == "IPCA+":
-        ipca_key = f"{base_key_prefix}_ipca_est"
-        if ipca_key in st.session_state:
-            ipca_ref = pct_to_decimal(st.session_state[ipca_key])
+    # Cada concorrente é traduzido na linguagem do PRÓPRIO produto (% do CDI, IPCA + X%,
+    # Selic + X% ou X% ao ano). Só entram na frase produtos que estão na comparação.
+    def _ref_pct(chave: str) -> float | None:
+        valor = st.session_state.get(chave)
+        return pct_to_decimal(valor) if valor is not None else None
 
     for card in outros_cards:
         tipo = card["tipo"]
         eh_tesouro = tipo == "TESOURO"
-        subtipo_bissecao = subtipo_tesouro_ref if (eh_tesouro and subtipo_tesouro_ref) else card["subtipo"]
+        subtipo = card["subtipo"]
+        k = f"p{card['id']}"
 
         taxa_equiv = taxa_bruta_por_taxa_liquida(
             tipo,
@@ -1179,24 +1153,31 @@ if cards_lci:
             DU,
             DC,
             taxa_custodia_aa,
-            subtipo_bissecao,
+            subtipo,
             aplicar_isencao_selic_10k,
         )
 
-        rotulo_produto = subtipo_tesouro_ref if (eh_tesouro and subtipo_tesouro_ref) else card["rotulo"]
-        if cdi_aa_ref and not eh_tesouro:
-            alvo = f"<b>{formata_pct(percentual_sobre_indice(taxa_equiv, cdi_aa_ref))} do CDI</b>"
-            quem = html.escape(card["rotulo"])
-        elif selic_ref and eh_tesouro:
-            alvo = f"<b>Selic + {formata_pct(spread_sobre_indice(taxa_equiv, selic_ref))}</b>"
-            quem = "um Tesouro Selic"
-        elif ipca_ref:
-            alvo = f"<b>IPCA + {formata_pct(spread_sobre_indice(taxa_equiv, ipca_ref))}</b>"
-            quem = html.escape(rotulo_produto)
-        else:
+        alvo = None
+        if modo == "Informar taxa bruta":
+            if not eh_tesouro and subtipo == "CDI":
+                cdi_ref = busca_cdi_aa() or _ref_pct(f"{k}_cdi_manual") or _ref_pct(f"{base_key_prefix}_cdi_manual")
+                if cdi_ref:
+                    alvo = f"<b>{formata_pct(percentual_sobre_indice(taxa_equiv, cdi_ref))} do CDI</b>"
+            elif not eh_tesouro and subtipo == "IPCA+":
+                ipca_ref = _ref_pct(f"{k}_ipca_est")
+                if ipca_ref:
+                    alvo = f"<b>IPCA + {formata_pct(spread_sobre_indice(taxa_equiv, ipca_ref))}</b>"
+            elif eh_tesouro and subtipo == "Tesouro Selic":
+                selic_ref = _ref_pct(f"{k}_tesouro_selic_taxa") or busca_selic_meta_aa()
+                if selic_ref:
+                    alvo = f"<b>Selic + {formata_pct(spread_sobre_indice(taxa_equiv, selic_ref))}</b>"
+            elif eh_tesouro and subtipo == "Tesouro IPCA+":
+                ipca_ref = _ref_pct(f"{k}_tesouro_ipca_est")
+                if ipca_ref:
+                    alvo = f"<b>IPCA + {formata_pct(spread_sobre_indice(taxa_equiv, ipca_ref))}</b>"
+        if alvo is None:
             alvo = f"<b>{formata_pct(taxa_equiv)} ao ano</b> antes do IR"
-            quem = html.escape(rotulo_produto)
-        frases_empate.append(f"{quem} precisaria pagar {alvo}")
+        frases_empate.append(f"o {html.escape(card['rotulo'])} precisaria pagar {alvo}")
 
 with area_placar:
     cor_melhor = cor_por_rotulo.get(melhor["Produto"], COR_TIPO_PRODUTO["CDB"])
