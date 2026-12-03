@@ -272,8 +272,24 @@ def serie_temporal_cache(
 
 
 @st.cache_data(show_spinner=False)
-def pdf_cache(tabela_exibicao: pd.DataFrame, resumo: dict[str, str]) -> bytes:
-    return gerar_pdf_comparativo(tabela_exibicao, resumo)
+def pdf_cache(
+    tabela_exibicao: pd.DataFrame,
+    resumo: dict[str, str],
+    produtos: tuple = (),
+    explicacao: tuple = (),
+    faixas_ir: tuple = (),
+    texto_ir: str = "",
+) -> bytes:
+    return gerar_pdf_comparativo(
+        tabela_exibicao, resumo,
+        produtos=[dict(p) for p in produtos], explicacao=list(explicacao),
+        faixas_ir=list(faixas_ir), texto_ir=texto_ir,
+    )
+
+
+def html_para_texto(trecho: str) -> str:
+    """Tira a marcação HTML das frases do site para reaproveitá-las no PDF."""
+    return html.unescape(re.sub(r"<[^>]+>", "", trecho))
 
 
 # =========================================================
@@ -534,6 +550,28 @@ FAIXAS_IR = [
     (0 if i == 0 else IR_REGRESSIVO[i - 1][0] + 1, limite, aliquota)
     for i, (limite, aliquota) in enumerate(IR_REGRESSIVO)
 ]
+
+
+def _texto_faixa(i: int, inicio: int, fim: int) -> str:
+    if i == len(FAIXAS_IR) - 1:
+        return f"acima de {inicio - 1} dias"
+    return f"até {fim} dias" if i == 0 else f"{inicio} a {fim} dias"
+
+
+def texto_ir(dias: int) -> str:
+    proxima = next(((inicio, aliquota) for inicio, _fim, aliquota in FAIXAS_IR if inicio > dias), None)
+    if proxima:
+        faltam = proxima[0] - dias
+        dica = (
+            f"Com mais {faltam} {'dia' if faltam == 1 else 'dias'} de prazo, o IR cai para "
+            f"{formata_pct(proxima[1])}."
+        )
+    else:
+        dica = "Você já está na menor alíquota."
+    return (
+        f"Prazo de {dias} dias: o CDB e o Tesouro pagam {formata_pct(aliquota_ir(dias))} de IR "
+        f"sobre o rendimento. A LCI não paga IR. {dica}"
+    )
 
 
 def regua_ir_html(dias: int) -> str:
@@ -1314,6 +1352,43 @@ with area_final:
         )
     with col_pdf:
         try:
+            produtos_pdf = []
+            for _, linha in df.iterrows():
+                rentabilidade = (linha["Rendimento Líquido"] / valor_inicial) if valor_inicial else 0.0
+                detalhe = [
+                    f"rendeu {formata_pct(rentabilidade)} no período",
+                    f"{formata_pct(linha['Taxa Líquida a.a.'])} a.a. líquido",
+                ]
+                if linha["IR"] > 0:
+                    detalhe.append(f"IR de {formata_moeda(linha['IR'])}")
+                if linha["Custódia B3"] > 0:
+                    detalhe.append(f"custódia de {formata_moeda(linha['Custódia B3'])}")
+                produtos_pdf.append(
+                    tuple(
+                        {
+                            "nome": linha["Produto"],
+                            "cor": cor_por_rotulo.get(linha["Produto"], COR_TIPO_PRODUTO["CDB"]),
+                            "valor_liquido_fmt": formata_moeda(linha["Valor Líquido"]),
+                            "diferenca_fmt": formata_moeda(melhor["Valor Líquido"] - linha["Valor Líquido"]),
+                            "detalhe": ", ".join(detalhe),
+                            "rendimento_liquido": float(linha["Rendimento Líquido"]),
+                            "rendimento_liquido_fmt": formata_moeda(linha["Rendimento Líquido"]),
+                            "ir": float(linha["IR"]),
+                            "custodia": float(linha["Custódia B3"]),
+                        }.items()
+                    )
+                )
+            explicacao_pdf = [html_para_texto(explica_vencedor(df, tipo_por_rotulo))]
+            if frases_empate:
+                explicacao_pdf.append(
+                    html_para_texto(
+                        f"Para empatar com a {base_lci['rotulo']}, " + "; ".join(frases_empate) + "."
+                    )
+                )
+            faixas_pdf = tuple(
+                (inicio, fim, formata_pct(aliquota), _texto_faixa(i, inicio, fim))
+                for i, (inicio, fim, aliquota) in enumerate(FAIXAS_IR)
+            )
             pdf_bytes = pdf_cache(
                 styled,
                 {
@@ -1325,6 +1400,10 @@ with area_final:
                     "aliquota": formata_pct(ALIQUOTA),
                     "melhor": frase_melhor,
                 },
+                produtos=tuple(produtos_pdf),
+                explicacao=tuple(explicacao_pdf),
+                faixas_ir=faixas_pdf,
+                texto_ir=texto_ir(DC),
             )
         except Exception as exc:
             # O PDF é um extra: uma falha aqui não pode derrubar a comparação inteira.
