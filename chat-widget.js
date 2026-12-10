@@ -136,7 +136,14 @@
         linha.textContent = "Obrigado pelo feedback!";
       };
       linha.querySelector("button").onclick = enviarComentario;
-      campoComentario.onkeydown = (e) => e.key === "Enter" && (e.preventDefault(), enviarComentario());
+      // Atenção: o manipulador NÃO pode devolver "false" (como fazia "e.key === 'Enter' && ..."),
+      // porque o navegador entende isso como "cancele a tecla" e a pessoa não consegue digitar.
+      campoComentario.onkeydown = (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          enviarComentario();
+        }
+      };
       campoComentario.focus();
     };
     caixaMsgs.appendChild(linha);
