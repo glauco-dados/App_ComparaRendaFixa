@@ -4,7 +4,7 @@ Aplicação em Streamlit para comparar alternativas de renda fixa no mercado bra
 
 ## O que a aplicação faz
 
-- Compara um número livre de produtos (LCI, CDB e Tesouro Direto), podendo incluir mais de uma oferta do mesmo tipo — basta clicar em "+ Adicionar produto" e remover o que não precisar.
+- Compara um número livre de produtos (LCI, LCA, LIG, LCD, CDB e Tesouro Direto), podendo incluir mais de uma oferta do mesmo tipo — basta clicar em "+ Adicionar produto" e remover o que não precisar.
 - Calcula dias corridos e dias úteis automaticamente.
 - Usa calendário `ANBIMA`, `B3` ou `Actual` via `bizdays`.
 - Permite comparar pela taxa bruta informada.
@@ -54,7 +54,8 @@ O Streamlit Community Cloud instalará as dependências do `requirements.txt` au
 
 1. As taxas são tratadas como efetivas ao ano.
 2. A capitalização usa 252 dias úteis.
-3. A LCI é considerada isenta de IR para pessoa física.
+3. LCI, LCA, LIG e LCD são consideradas isentas de IR para pessoa física.
+3a. Carência: se o resgate cai antes do prazo mínimo (LCI 6 meses, ou 36 no IPCA+; LCA 6, ou 12 no IPCA+; LIG 24, ou 36 no IPCA+; LCD 12), o produto aparece sem valor, com o aviso de que não tem liquidez no prazo e um atalho para simular no prazo mínimo.
 4. CDB e Tesouro Direto usam tabela regressiva de IR sobre o rendimento.
 4a. Em resgates antes de 30 dias corridos, CDB e Tesouro pagam IOF regressivo sobre o rendimento (96% no 1º dia a 3% no 29º, zero a partir do 30º; Decreto 6.306/2007, art. 32), e o IR incide sobre o que sobra. A LCI fica de fora porque a carência impede o resgate nesse prazo.
 5. A taxa de custódia do Tesouro Direto é simulada como provisão diária pró-rata.
