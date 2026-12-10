@@ -84,3 +84,14 @@ def test_pdf_com_creditos_fontes_e_link():
 def test_pdf_com_creditos_sem_linkedin_nao_quebra():
     sem_link = {**CREDITOS, "linkedin": ""}
     assert gerar_pdf_comparativo(TABELA, RESUMO, produtos=PRODUTOS, creditos=sem_link).startswith(b"%PDF")
+
+
+def test_pdf_com_iof():
+    produtos = [dict(p, iof=0.0) for p in PRODUTOS]
+    produtos[1]["iof"] = 150.0
+    tabela = TABELA.assign(IOF=["R$ 0,00", "R$ 150,00"])
+    pdf = gerar_pdf_comparativo(
+        tabela, dict(RESUMO, descontos="IOF, IR e custódia"), produtos=produtos,
+        faixas_ir=FAIXAS, texto_ir="Prazo de 10 dias. Como o resgate é antes de 30 dias...",
+    )
+    assert pdf.startswith(b"%PDF")

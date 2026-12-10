@@ -13,7 +13,9 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from core.calculos import (
+    DIAS_ISENCAO_IOF,
     IR_REGRESSIVO,
+    aliquota_iof,
     aliquota_ir,
     calcula_produto,
     percentual_sobre_indice,
@@ -586,6 +588,21 @@ def texto_ir(dias: int) -> str:
     return (
         f"Prazo de {dias} dias: o CDB e o Tesouro pagam {formata_pct(aliquota_ir(dias))} de IR "
         f"sobre o rendimento. A LCI não paga IR. {dica}"
+        + (f" {iof}" if (iof := texto_iof(dias)) else "")
+    )
+
+
+def texto_iof(dias: int) -> str:
+    """Aviso do IOF para resgates antes de 30 dias. Vazio quando não há IOF."""
+    aliquota = aliquota_iof(dias)
+    if aliquota <= 0:
+        return ""
+    faltam = DIAS_ISENCAO_IOF - dias
+    return (
+        f"Como o resgate é antes de {DIAS_ISENCAO_IOF} dias, o CDB e o Tesouro pagam também "
+        f"{formata_pct(aliquota)} de IOF sobre o rendimento, e o IR incide sobre o que sobra. "
+        f"Com mais {faltam} {'dia' if faltam == 1 else 'dias'}, o IOF zera. "
+        "A LCI não paga IOF porque só pode ser resgatada depois da carência."
     )
 
 
@@ -622,8 +639,23 @@ def regua_ir_html(dias: int) -> str:
         f"<i class='regua-marcador' style='left:{posicao:.1f}%'></i></div>"
         f"<p class='regua-texto'>Prazo de {dias} dias: o CDB e o Tesouro pagam "
         f"{formata_pct(aliquota_ir(dias))} de IR sobre o rendimento. A LCI não paga IR. "
-        f"<b>{dica}</b></p></div>"
+        f"<b>{dica}</b>{(' ' + html.escape(iof)) if (iof := texto_iof(dias)) else ''}</p></div>"
     )
+
+
+def _descontos(linha: pd.Series) -> float:
+    """IOF + IR + custódia de uma linha do resultado."""
+    return linha.get("IOF", 0.0) + linha["IR"] + linha["Custódia B3"]
+
+
+def _nomes_descontos(linha: pd.Series) -> str:
+    nomes = []
+    if linha.get("IOF", 0.0) > 0:
+        nomes.append("o IOF")
+    nomes.append("o IR")
+    if linha["Custódia B3"] > 0:
+        nomes.append("a custódia")
+    return nomes[0] if len(nomes) == 1 else ", ".join(nomes[:-1]) + " e " + nomes[-1]
 
 
 def explica_vencedor(df_ordenado: pd.DataFrame, tipo_por: dict[str, str]) -> str:
@@ -642,19 +674,19 @@ def explica_vencedor(df_ordenado: pd.DataFrame, tipo_por: dict[str, str]) -> str
         rival = tributados.iloc[0]
         if melhor_linha["Taxa Bruta a.a."] < rival["Taxa Bruta a.a."]:
             return (
-                f"A {nome} ganhou porque a LCI não paga IR. A taxa dela ({taxa_vencedor} ao ano) é "
+                f"A {nome} ganhou porque a LCI não paga IR{' nem IOF' if rival.get('IOF', 0.0) > 0 else ''}. A taxa dela ({taxa_vencedor} ao ano) é "
                 f"menor que a do {rival['Produto']} ({formata_pct(rival['Taxa Bruta a.a.'])}), mas o "
-                f"{rival['Produto']} perde {html_moeda(rival['IR'] + rival['Custódia B3'])} em descontos."
+                f"{rival['Produto']} perde {html_moeda(_descontos(rival))} em descontos."
             )
         return f"A {nome} ganhou duas vezes: tem a maior taxa ({taxa_vencedor} ao ano) e ainda não paga IR."
 
     if tipo != "LCI":
-        descontos = "o IR e a custódia" if melhor_linha["Custódia B3"] > 0 else "o IR"
+        descontos = _nomes_descontos(melhor_linha)
         tem_lci = any(tipo_por.get(n) == "LCI" for n in outros["Produto"])
         if tem_lci:
             return (
                 f"O {nome} ganhou: mesmo descontando {descontos} "
-                f"({html_moeda(melhor_linha['IR'] + melhor_linha['Custódia B3'])}), a taxa de "
+                f"({html_moeda(_descontos(melhor_linha))}), a taxa de "
                 f"{taxa_vencedor} ao ano rende mais que a isenção da LCI."
             )
         return (
@@ -724,6 +756,7 @@ FONTES_DADOS = [
     ("Datas das reuniões do Copom", "Calendário divulgado pelo Banco Central; além dele, datas estimadas.", "https://www.bcb.gov.br/controleinflacao/copom"),
     ("Imposto de renda", "Tabela regressiva de renda fixa (22,5%, 20%, 17,5% e 15%), conforme a Receita Federal.", "https://www.gov.br/receitafederal"),
     ("Custódia do Tesouro Direto", "Taxa de custódia da B3 e isenção do Tesouro Selic até R$ 10 mil.", "https://www.b3.com.br"),
+    ("IOF", "Tabela regressiva para resgates antes de 30 dias (96% no 1º dia a 3% no 29º), Decreto 6.306/2007, art. 32.", "https://www.planalto.gov.br/ccivil_03/_ato2007-2010/2007/decreto/d6306.htm"),
 ]
 AVISO_LEGAL = (
     "Esta é uma simulação com fins educativos. Não é recomendação de investimento, oferta nem promessa "
@@ -1202,6 +1235,8 @@ def _linha_placar(linha: pd.Series) -> str:
         f"rendeu {formata_pct(rentabilidade)} no período",
         f"{formata_pct(linha['Taxa Líquida a.a.'])} a.a. líquido",
     ]
+    if linha["IOF"] > 0:
+        partes.append(f"IOF de {html_moeda(linha['IOF'])}")
     if linha["IR"] > 0:
         partes.append(f"IR de {html_moeda(linha['IR'])}")
     if linha["Custódia B3"] > 0:
@@ -1273,6 +1308,9 @@ if cards_lci:
             alvo = f"<b>{formata_pct(taxa_equiv)} ao ano</b> antes do IR"
         frases_empate.append(f"o {html.escape(card['rotulo'])} precisaria pagar {alvo}")
 
+tem_iof = bool((df["IOF"] > 0).any())
+descontos_resumo = "IOF, IR e custódia" if tem_iof else "IR e custódia"
+
 with area_placar:
     cor_melhor = cor_por_rotulo.get(melhor["Produto"], COR_TIPO_PRODUTO["CDB"])
     st.markdown(
@@ -1284,7 +1322,7 @@ with area_placar:
         f"<p class='placar-vencedor' style='color:{cor_melhor}'>{html.escape(melhor['Produto'])}</p>"
         f"<p class='placar-taxa-vencedor'>{html.escape(taxa_por_rotulo.get(melhor['Produto'], ''))}</p>"
         f"<p class='placar-valor'>{html_moeda(melhor['Valor Líquido'])} "
-        "<span>no resgate, já descontados IR e custódia</span></p>"
+        f"<span>no resgate, já descontados {descontos_resumo}</span></p>"
         "<ol>" + "".join(_linha_placar(linha) for _, linha in df.iterrows()) + "</ol>"
         "</div>",
         unsafe_allow_html=True,
@@ -1302,11 +1340,14 @@ with area_placar:
         unsafe_allow_html=True,
     )
 
-    styled = df.copy()
-    for c in ["Taxa Bruta a.a.", "Taxa Líquida a.a.", "IR %"]:
-        styled[c] = styled[c].map(formata_pct)
-    for c in ["Valor Bruto", "Rendimento Bruto", "IR", "Custódia B3", "Valor Líquido", "Rendimento Líquido"]:
-        styled[c] = styled[c].map(formata_moeda)
+    # Sem IOF (prazo de 30 dias ou mais), as colunas zeradas só poluiriam a tabela.
+    styled = df.copy() if tem_iof else df.drop(columns=["IOF", "IOF %"])
+    for c in ["Taxa Bruta a.a.", "Taxa Líquida a.a.", "IR %", "IOF %"]:
+        if c in styled:
+            styled[c] = styled[c].map(formata_pct)
+    for c in ["Valor Bruto", "Rendimento Bruto", "IOF", "IR", "Custódia B3", "Valor Líquido", "Rendimento Líquido"]:
+        if c in styled:
+            styled[c] = styled[c].map(formata_moeda)
 
     with st.expander("Ver tabela comparativa completa"):
         st.dataframe(styled, width="stretch", hide_index=True)
@@ -1314,6 +1355,7 @@ with area_placar:
 # ---------- Gráficos ----------
 FONTE_GRAFICO = dict(family="Instrument Sans, system-ui, sans-serif", color="#17233B")
 COR_IR = "#C4473A"
+COR_IOF = "#7A2335"
 COR_CUSTODIA = "#E2A33B"
 
 with area_graficos:
@@ -1333,6 +1375,13 @@ with area_graficos:
             hovertemplate="Fica com você: R$ %{x:,.2f}<extra></extra>",
         )
     )
+    if tem_iof:
+        fig_destino.add_trace(
+            go.Bar(
+                y=ordem["Produto"], x=ordem["IOF"], orientation="h", name="IOF",
+                marker_color=COR_IOF, hovertemplate="IOF: R$ %{x:,.2f}<extra></extra>",
+            )
+        )
     fig_destino.add_trace(
         go.Bar(
             y=ordem["Produto"], x=ordem["IR"], orientation="h", name="Imposto de renda",
@@ -1443,6 +1492,8 @@ with area_final:
                     f"rendeu {formata_pct(rentabilidade)} no período",
                     f"{formata_pct(linha['Taxa Líquida a.a.'])} a.a. líquido",
                 ]
+                if linha["IOF"] > 0:
+                    detalhe.append(f"IOF de {formata_moeda(linha['IOF'])}")
                 if linha["IR"] > 0:
                     detalhe.append(f"IR de {formata_moeda(linha['IR'])}")
                 if linha["Custódia B3"] > 0:
@@ -1457,6 +1508,7 @@ with area_final:
                             "detalhe": ", ".join(detalhe),
                             "rendimento_liquido": float(linha["Rendimento Líquido"]),
                             "rendimento_liquido_fmt": formata_moeda(linha["Rendimento Líquido"]),
+                            "iof": float(linha["IOF"]),
                             "ir": float(linha["IR"]),
                             "custodia": float(linha["Custódia B3"]),
                         }.items()
@@ -1483,6 +1535,7 @@ with area_final:
                     "dc": str(DC),
                     "aliquota": formata_pct(ALIQUOTA),
                     "melhor": frase_melhor,
+                    "descontos": descontos_resumo,
                 },
                 produtos=tuple(produtos_pdf),
                 explicacao=tuple(explicacao_pdf),
@@ -1518,6 +1571,10 @@ with area_final:
             - **LCI:** considerada isenta de IR para pessoa física.
             - **CDB:** IR regressivo sobre o rendimento bruto.
             - **Tesouro Direto:** IR regressivo sobre o rendimento bruto e taxa de custódia B3 pró-rata diária.
+            - **IOF (resgate antes de 30 dias):** CDB e Tesouro pagam IOF regressivo sobre o rendimento,
+              de 96% no 1º dia a 3% no 29º, e zero a partir do 30º dia (Decreto 6.306/2007, art. 32).
+              O IR incide sobre o rendimento que sobra depois do IOF. A LCI fica de fora porque a
+              carência mínima impede o resgate nesse prazo.
             - **Tesouro Selic:** opção para aplicar isenção de custódia até R\\$ 10 mil por CPF.
             - **Indexador CDI:** percentual informado aplicado sobre o CDI anualizado (base 252), buscado
               automaticamente no Banco Central (série SGS 4389), com contingência para Meta Selic - 0,10 p.p.

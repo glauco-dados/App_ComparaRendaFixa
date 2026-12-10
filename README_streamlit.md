@@ -10,6 +10,7 @@ Aplicação em Streamlit para comparar alternativas de renda fixa no mercado bra
 - Permite comparar pela taxa bruta informada.
 - Permite comparar pela taxa líquida desejada, calculando a taxa bruta necessária.
 - Aplica IR regressivo para CDB e Tesouro.
+- Aplica IOF regressivo para CDB e Tesouro quando o resgate é antes de 30 dias (use "Outra data" para prazos curtos).
 - Considera taxa de custódia B3 para Tesouro Direto.
 - Permite aplicar a isenção de custódia de até R$ 10 mil para Tesouro Selic.
 - Mostra, em "Por que este resultado?", quanto cada produto precisaria pagar (bruto) para empatar com a LCI, no formato do próprio produto (% do CDI, IPCA + X%, Selic + X% ou X% ao ano).
@@ -55,6 +56,7 @@ O Streamlit Community Cloud instalará as dependências do `requirements.txt` au
 2. A capitalização usa 252 dias úteis.
 3. A LCI é considerada isenta de IR para pessoa física.
 4. CDB e Tesouro Direto usam tabela regressiva de IR sobre o rendimento.
+4a. Em resgates antes de 30 dias corridos, CDB e Tesouro pagam IOF regressivo sobre o rendimento (96% no 1º dia a 3% no 29º, zero a partir do 30º; Decreto 6.306/2007, art. 32), e o IR incide sobre o que sobra. A LCI fica de fora porque a carência impede o resgate nesse prazo.
 5. A taxa de custódia do Tesouro Direto é simulada como provisão diária pró-rata.
 6. Para Tesouro Prefixado e IPCA+ vendido antes do vencimento, o modelo não calcula marcação a mercado.
 7. O calendário de reuniões do Copom está embutido no código (2026 e 2027, conforme divulgado pelo Banco Central); datas além desse horizonte são estimadas por ciclo de 45 dias e precisarão ser atualizadas manualmente quando o BC divulgar novos calendários.

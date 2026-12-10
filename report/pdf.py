@@ -33,6 +33,7 @@ TINTA_SUAVE = colors.HexColor("#5B6475")
 NEVOA = colors.HexColor("#EEF3F7")
 LINHA = colors.HexColor("#D9E1EA")
 COR_IR = colors.HexColor("#C4473A")
+COR_IOF = colors.HexColor("#7A2335")
 COR_CUSTODIA = colors.HexColor("#E2A33B")
 MARCADOR = colors.HexColor("#F2B33D")
 
@@ -134,7 +135,8 @@ def _placar(produtos: Sequence[dict[str, Any]], resumo: dict[str, str]) -> list:
         ),
         Paragraph(
             f"<b>{_paragrafo(melhor['valor_liquido_fmt'])}</b> "
-            f"<font color='#5B6475' size='9'>no resgate, já descontados IR e custódia</font>",
+            f"<font color='#5B6475' size='9'>no resgate, já descontados "
+            f"{_paragrafo(resumo.get('descontos', 'IR e custódia'))}</font>",
             _estilo("valor_vencedor", fontSize=13, leading=17),
         ),
         Spacer(1, 4),
@@ -226,22 +228,27 @@ def _regua_ir(faixas: Sequence[tuple[int, int, str, str]], dias: int) -> Drawing
 
 
 def _grafico_destino(produtos: Sequence[dict[str, Any]]) -> Drawing:
-    """Barras empilhadas: rendimento bruto dividido em líquido, IR e custódia."""
+    """Barras empilhadas: rendimento bruto dividido em líquido, IOF, IR e custódia."""
     largura_rotulo = 34 * mm
     largura_barras = LARGURA_UTIL - largura_rotulo - 4
     altura_barra, espaco = 14, 9
     altura = len(produtos) * (altura_barra + espaco) + 30
     d = Drawing(LARGURA_UTIL, altura)
-    maior_bruto = max((p["rendimento_liquido"] + p["ir"] + p["custodia"]) for p in produtos) or 1.0
+    maior_bruto = max((p["rendimento_liquido"] + p.get("iof", 0.0) + p["ir"] + p["custodia"]) for p in produtos) or 1.0
     escala = largura_barras / maior_bruto
+    tem_iof = any(p.get("iof", 0.0) > 0 for p in produtos)
 
     # Legenda
+    legenda = [("Fica com você (cor do produto)", None)]
+    if tem_iof:
+        legenda.append(("IOF", COR_IOF))
+    legenda += [("Imposto de renda", COR_IR), ("Custódia do Tesouro", COR_CUSTODIA)]
     x_leg = largura_rotulo
-    for rotulo, cor in (("Fica com você (cor do produto)", None), ("Imposto de renda", COR_IR), ("Custódia do Tesouro", COR_CUSTODIA)):
+    for rotulo, cor in legenda:
         if cor is not None:
             d.add(Rect(x_leg, altura - 9, 8, 8, fillColor=cor, strokeColor=None))
             d.add(String(x_leg + 11, altura - 8, rotulo, fontName="Helvetica", fontSize=8, fillColor=TINTA_SUAVE))
-            x_leg += 110
+            x_leg += 40 if rotulo == "IOF" else 110
         else:
             d.add(String(x_leg, altura - 8, rotulo, fontName="Helvetica", fontSize=8, fillColor=TINTA_SUAVE))
             x_leg += 135
@@ -251,7 +258,13 @@ def _grafico_destino(produtos: Sequence[dict[str, Any]]) -> Drawing:
         d.add(String(largura_rotulo - 6, y + 4, _sanitiza(p["nome"])[:28], fontName="Helvetica", fontSize=8.5,
                      fillColor=TINTA, textAnchor="end"))
         x = largura_rotulo
-        for valor, cor in ((p["rendimento_liquido"], colors.HexColor(p["cor"])), (p["ir"], COR_IR), (p["custodia"], COR_CUSTODIA)):
+        partes = (
+            (p["rendimento_liquido"], colors.HexColor(p["cor"])),
+            (p.get("iof", 0.0), COR_IOF),
+            (p["ir"], COR_IR),
+            (p["custodia"], COR_CUSTODIA),
+        )
+        for valor, cor in partes:
             w = max(valor, 0.0) * escala
             if w > 0:
                 d.add(Rect(x, y, w, altura_barra, fillColor=cor, strokeColor=None))
@@ -269,6 +282,7 @@ def _tabela_completa(tabela_exibicao: pd.DataFrame) -> Table:
         ("Produto", "Produto"),
         ("Taxa Bruta a.a.", "Taxa bruta a.a."),
         ("Rendimento Bruto", "Rendimento bruto"),
+        ("IOF", "IOF"),
         ("IR", "IR"),
         ("Custódia B3", "Custódia"),
         ("Valor Líquido", "Valor líquido"),
@@ -281,7 +295,14 @@ def _tabela_completa(tabela_exibicao: pd.DataFrame) -> Table:
         dados.append(
             [Paragraph(_paragrafo(linha[c]), E_TABELA if i == 0 else E_TABELA_DIR) for i, (c, _) in enumerate(colunas)]
         )
-    larguras = [0.24] + [0.76 / (len(colunas) - 1)] * (len(colunas) - 1)
+    # Com a coluna do IOF (oito colunas), o nome do produto cede espaço para os valores
+    # em reais não quebrarem em duas linhas.
+    if len(colunas) <= 7:
+        larguras = [0.24] + [0.76 / (len(colunas) - 1)] * (len(colunas) - 1)
+    else:
+        pesos = {"Produto": 1.4, "Valor Líquido": 1.3}
+        total = sum(pesos.get(c, 1.0) for c, _ in colunas)
+        larguras = [pesos.get(c, 1.0) / total for c, _ in colunas]
     tabela = Table(dados, colWidths=[LARGURA_UTIL * f for f in larguras], repeatRows=1, hAlign="LEFT")
     tabela.setStyle(
         TableStyle(
@@ -352,7 +373,8 @@ def gerar_pdf_comparativo(
 
     `produtos` vem ordenado do melhor para o pior, cada um com: nome, cor (hex),
     valor_liquido_fmt, diferenca_fmt, detalhe, rendimento_liquido, rendimento_liquido_fmt,
-    ir, custodia.
+    ir, custodia e, opcional, iof.
+    `resumo` pode trazer "descontos" (ex.: "IOF, IR e custódia") para a frase do placar.
     Sem `produtos`, o PDF sai só com o resumo e a tabela (formato antigo, compatível).
     `creditos` (opcional): direitos, linkedin, linkedin_rotulo, fontes [(titulo, descricao)], aviso, marca.
     """

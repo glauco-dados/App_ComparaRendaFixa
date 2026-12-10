@@ -7,7 +7,7 @@ from typing import Any
 
 import pandas as pd
 
-from core.calculos import LIMITE_ISENCAO_CUSTODIA_SELIC, aliquota_ir
+from core.calculos import LIMITE_ISENCAO_CUSTODIA_SELIC, fator_iof_ir
 from core.calendario import DIAS_UTEIS_ANO, dias_corridos, dias_uteis_no_periodo
 
 
@@ -36,7 +36,8 @@ def serie_temporal_valor_liquido(
     taxa_dia_custodia = taxa_custodia_aa / DIAS_UTEIS_ANO
     expoente = 1 / DIAS_UTEIS_ANO
 
-    aliquotas = [aliquota_ir(dias_corridos(data_inicio, d)) for d in dias]
+    # Fração do rendimento que sobra depois do IOF (até 30 dias) e do IR, por dia.
+    fatores = [fator_iof_ir(dias_corridos(data_inicio, d)) for d in dias]
 
     col_data: list[date] = []
     col_produto: list[str] = []
@@ -61,7 +62,7 @@ def serie_temporal_valor_liquido(
         saldo = valor_inicial
         custodia_acumulada = 0.0
 
-        for d, aliquota in zip(dias, aliquotas):
+        for d, fator_imposto in zip(dias, fatores):
             fator = (1 + trajetoria.nivel_em(d)) ** expoente if trajetoria else fator_fixo
             saldo *= fator
 
@@ -72,7 +73,10 @@ def serie_temporal_valor_liquido(
             if tipo == "LCI":
                 valor_liquido = saldo
             else:
-                valor_liquido = saldo - max(saldo - valor_inicial, 0.0) * aliquota
+                rendimento = saldo - valor_inicial
+                valor_liquido = valor_inicial + (
+                    rendimento * fator_imposto if rendimento > 0 else rendimento
+                )
                 if eh_tesouro:
                     valor_liquido -= custodia_acumulada
 
