@@ -10,6 +10,7 @@ Roda offline (COMPARA_RF_OFFLINE) para não depender da API do Banco Central no 
 
 from __future__ import annotations
 
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -181,3 +182,26 @@ def test_titulo_da_pagina_e_bussola_da_renda_fixa():
     at = _roda()
     assert not at.exception, [str(e) for e in at.exception]
     assert [t.value for t in at.title] == ["Bússola da Renda Fixa"]
+
+
+def test_resgate_antes_de_30_dias_mostra_iof():
+    at = AppTest.from_file(APP, default_timeout=TIMEOUT_S)
+    at.run()
+    at.session_state["prazo"] = "Outra data"
+    at.run()
+    inicio = at.session_state["data_inicio"]
+    at.session_state["data_fim"] = inicio + timedelta(days=10)
+    at.run()
+    _simula(at)
+    assert not at.exception, [str(e) for e in at.exception]
+    textos = " ".join(m.value for m in at.markdown)
+    assert "IOF de R&#36;" in textos
+    assert "já descontados IOF, IR e custódia" in textos
+
+
+def test_prazo_de_1_ano_nao_mostra_iof():
+    at = _simula(_roda())
+    textos = " ".join(m.value for m in at.markdown)
+    assert "IOF de R&#36;" not in textos
+    assert "o IOF zera" not in textos
+    assert "já descontados IR e custódia" in textos

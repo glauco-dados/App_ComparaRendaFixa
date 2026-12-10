@@ -14,6 +14,16 @@ IR_REGRESSIVO: list[tuple[int, float]] = [
     (10_000_000, 0.150),
 ]
 
+# IOF regressivo sobre o rendimento de resgates feitos antes de 30 dias corridos
+# (Decreto 6.306/2007, art. 32, e seu anexo). Índice = dias corridos (1 a 29);
+# de 30 dias em diante a alíquota é zero.
+IOF_REGRESSIVO: tuple[float, ...] = (
+    0.96, 0.93, 0.90, 0.86, 0.83, 0.80, 0.76, 0.73, 0.70, 0.66,
+    0.63, 0.60, 0.56, 0.53, 0.50, 0.46, 0.43, 0.40, 0.36, 0.33,
+    0.30, 0.26, 0.23, 0.20, 0.16, 0.13, 0.10, 0.06, 0.03,
+)
+DIAS_ISENCAO_IOF = 30
+
 LIMITE_ISENCAO_CUSTODIA_SELIC = 10_000.0
 
 # A bisseção varre o intervalo [-0.50, 2.00], de largura 2,5. Após 60 iterações a
@@ -29,6 +39,25 @@ def aliquota_ir(dias_dc: int) -> float:
         if dias_dc <= limite:
             return aliquota
     return 0.15
+
+
+def aliquota_iof(dias_dc: int) -> float:
+    """Alíquota do IOF sobre o rendimento pelo número de dias corridos da aplicação.
+
+    Resgate no mesmo dia (0 dias) não tem rendimento, então a alíquota não importa;
+    devolve a do 1º dia por coerência com a tabela.
+    """
+    if dias_dc >= DIAS_ISENCAO_IOF:
+        return 0.0
+    return IOF_REGRESSIVO[max(dias_dc, 1) - 1]
+
+
+def fator_iof_ir(dias_dc: int) -> float:
+    """Fração do rendimento bruto que sobra depois do IOF e do IR.
+
+    O IOF incide primeiro sobre o rendimento; o IR incide sobre o que sobra dele.
+    """
+    return (1 - aliquota_iof(dias_dc)) * (1 - aliquota_ir(dias_dc))
 
 
 def acumula_taxa(taxa_aa: float, dias_du: int) -> float:
@@ -140,13 +169,19 @@ def calcula_produto(
     valor_bruto = valor_inicial * (1 + retorno_bruto)
     rendimento_bruto = valor_bruto - valor_inicial
 
+    iof = 0.0
+    aliquota_iof_ = 0.0
     ir = 0.0
     custodia = 0.0
     aliquota = 0.0
 
+    # LCI fica fora do IOF: a carência mínima (6 meses ou mais) impede o resgate antes
+    # de 30 dias, então o imposto nunca chega a incidir na prática.
     if tipo in {"CDB", "TESOURO"}:
+        aliquota_iof_ = aliquota_iof(dias_dc)
+        iof = max(rendimento_bruto, 0.0) * aliquota_iof_
         aliquota = aliquota_ir(dias_dc)
-        ir = rendimento_bruto * aliquota
+        ir = (rendimento_bruto - iof) * aliquota
 
     if tipo == "TESOURO":
         custodia = calcula_custodia_tesouro(
@@ -158,7 +193,7 @@ def calcula_produto(
             aplicar_isencao_selic_10k=aplicar_isencao_selic_10k,
         )
 
-    valor_liquido = valor_bruto - ir - custodia
+    valor_liquido = valor_bruto - iof - ir - custodia
     rendimento_liquido = valor_liquido - valor_inicial
     retorno_liquido_periodo = rendimento_liquido / valor_inicial if valor_inicial else 0.0
     taxa_liquida_aa = taxa_anual_equivalente(retorno_liquido_periodo, dias_du)
@@ -168,6 +203,8 @@ def calcula_produto(
         "Taxa Bruta a.a.": taxa_aa,
         "Valor Bruto": valor_bruto,
         "Rendimento Bruto": rendimento_bruto,
+        "IOF": iof,
+        "IOF %": aliquota_iof_,
         "IR": ir,
         "IR %": aliquota,
         "Custódia B3": custodia,
@@ -194,8 +231,7 @@ def taxa_bruta_por_taxa_liquida(
 
     if tipo == "CDB":
         retorno_liq_periodo = acumula_taxa(taxa_liquida_aa, dias_du)
-        aliquota = aliquota_ir(dias_dc)
-        retorno_bruto_periodo = retorno_liq_periodo / (1 - aliquota)
+        retorno_bruto_periodo = retorno_liq_periodo / fator_iof_ir(dias_dc)
         return taxa_anual_equivalente(retorno_bruto_periodo, dias_du)
 
     baixo, alto = LIMITE_INFERIOR_BISSECAO, LIMITE_SUPERIOR_BISSECAO
