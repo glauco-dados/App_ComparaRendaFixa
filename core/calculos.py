@@ -6,6 +6,7 @@ import math
 from typing import Any
 
 from core.calendario import DIAS_UTEIS_ANO
+from core.produtos import eh_isento
 
 IR_REGRESSIVO: list[tuple[int, float]] = [
     (180, 0.225),
@@ -175,8 +176,8 @@ def calcula_produto(
     custodia = 0.0
     aliquota = 0.0
 
-    # LCI fica fora do IOF: a carência mínima (6 meses ou mais) impede o resgate antes
-    # de 30 dias, então o imposto nunca chega a incidir na prática.
+    # LCI, LCA, LIG e LCD ficam fora do IR (isentas para pessoa física) e do IOF: a carência
+    # mínima (6 meses ou mais) impede o resgate antes de 30 dias.
     if tipo in {"CDB", "TESOURO"}:
         aliquota_iof_ = aliquota_iof(dias_dc)
         iof = max(rendimento_bruto, 0.0) * aliquota_iof_
@@ -226,7 +227,7 @@ def taxa_bruta_por_taxa_liquida(
 ) -> float:
     tipo = tipo.upper().strip()
 
-    if tipo == "LCI":
+    if eh_isento(tipo):
         return taxa_liquida_aa
 
     if tipo == "CDB":
