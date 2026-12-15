@@ -205,3 +205,64 @@ def test_prazo_de_1_ano_nao_mostra_iof():
     assert "IOF de R&#36;" not in textos
     assert "o IOF zera" not in textos
     assert "já descontados IR e custódia" in textos
+
+
+def _markdown(at: AppTest) -> str:
+    return " ".join(m.value for m in at.markdown)
+
+
+def test_lci_ipca_abaixo_da_carencia_fica_sem_valor():
+    """1 ano é menos que os 36 meses da LCI IPCA+: sem valor, com aviso e atalho."""
+    at = _roda()
+    at.session_state["p1_subtipo_lci_cdb"] = "IPCA+"
+    at.run()
+    _simula(at)
+    assert not at.exception, [str(e) for e in at.exception]
+    textos = _markdown(at)
+    assert "Sem liquidez neste prazo" in textos
+    assert "carência de 36 meses" in textos
+    assert "placar-bloqueado" in textos
+    botao = at.button(key="ver_carencia_36")
+    botao.click().run()
+    assert not at.exception, [str(e) for e in at.exception]
+    assert at.session_state["prazo"] == "Outra data"
+    assert "Sem liquidez neste prazo" not in _markdown(at)
+    assert _tem_placar(at)
+
+
+def test_atalho_de_6_meses_usa_o_botao_de_prazo():
+    at = _roda()
+    at.session_state["prazo"] = "Outra data"
+    at.run()
+    at.session_state["data_fim"] = at.session_state["data_inicio"] + timedelta(days=60)
+    at.run()
+    _simula(at)
+    at.button(key="ver_carencia_6").click().run()
+    assert not at.exception, [str(e) for e in at.exception]
+    assert at.session_state["prazo"] == "6 meses"
+    assert _tem_placar(at)
+
+
+@pytest.mark.parametrize("tipo", ["LCA", "LIG", "LCD"])
+def test_novas_letras_podem_ser_escolhidas(tipo):
+    at = _roda()
+    at.selectbox(key="p1_tipo").set_value(tipo).run()
+    at.session_state["prazo"] = "5 anos"
+    at.run()
+    _simula(at)
+    assert not at.exception, [str(e) for e in at.exception]
+    assert "Sem liquidez neste prazo" not in _markdown(at)
+    assert tipo in _markdown(at)
+
+
+def test_todos_bloqueados_mostra_so_os_avisos():
+    at = _roda()
+    at.selectbox(key="p2_tipo").set_value("LIG").run()
+    at.selectbox(key="p3_tipo").set_value("LCD").run()
+    at.session_state["prazo"] = "Outra data"
+    at.run()
+    at.session_state["data_fim"] = at.session_state["data_inicio"] + timedelta(days=60)
+    at.run()
+    _simula(at)
+    assert not at.exception, [str(e) for e in at.exception]
+    assert "Nenhum produto pode ser resgatado nesse prazo" in _markdown(at)

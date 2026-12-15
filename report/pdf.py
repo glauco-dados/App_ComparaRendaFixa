@@ -117,7 +117,11 @@ def _barra(proporcao: float, cor: str, largura: float, altura: float = 6) -> Dra
     return d
 
 
-def _placar(produtos: Sequence[dict[str, Any]], resumo: dict[str, str]) -> list:
+def _placar(
+    produtos: Sequence[dict[str, Any]],
+    resumo: dict[str, str],
+    bloqueados: Sequence[dict[str, Any]] = (),
+) -> list:
     melhor = produtos[0]
     maior = melhor["rendimento_liquido"]
     elementos: list = [
@@ -168,6 +172,26 @@ def _placar(produtos: Sequence[dict[str, Any]], resumo: dict[str, str]) -> list:
             TableStyle(estilos_tabela + [("SPAN", (0, 1), (1, 1)), ("SPAN", (0, 2), (1, 2))])
         )
         linhas.append([Paragraph(f"{i + 1}º", _estilo("pos", fontName="Helvetica-Bold", textColor=TINTA_SUAVE)), interno])
+
+    # Produtos abaixo da carência: sem posição e sem valor, só o aviso.
+    for b in bloqueados:
+        titulo, _, resto = str(b["aviso"]).partition(":")
+        interno = Table(
+            [
+                [
+                    Paragraph(
+                        f"{_paragrafo(b['nome'])} <font color='#5B6475' size='8.5'>{_paragrafo(b.get('taxa', ''))}</font>",
+                        E_NOME,
+                    ),
+                    Paragraph("<font color='#5B6475'>sem valor</font>", E_VALOR),
+                ],
+                [Paragraph(f"<font color='#A23B2A'><b>{_paragrafo(titulo)}:</b></font>{_paragrafo(resto)}", E_SUAVE), ""],
+            ],
+            colWidths=[largura_nome * 0.68, largura_nome * 0.32],
+            hAlign="LEFT",
+        )
+        interno.setStyle(TableStyle(estilos_tabela + [("SPAN", (0, 1), (1, 1))]))
+        linhas.append([Paragraph("–", _estilo("pos_b", fontName="Helvetica-Bold", textColor=TINTA_SUAVE)), interno])
 
     ranking = Table(linhas, colWidths=[10 * mm, largura_nome], hAlign="LEFT")
     ranking.setStyle(
@@ -368,6 +392,7 @@ def gerar_pdf_comparativo(
     faixas_ir: Sequence[tuple[int, int, str, str]] | None = None,
     texto_ir: str | None = None,
     creditos: dict[str, Any] | None = None,
+    bloqueados: Sequence[dict[str, Any]] | None = None,
 ) -> bytes:
     """Monta o PDF.
 
@@ -376,6 +401,8 @@ def gerar_pdf_comparativo(
     ir, custodia e, opcional, iof.
     `resumo` pode trazer "descontos" (ex.: "IOF, IR e custódia") para a frase do placar.
     Sem `produtos`, o PDF sai só com o resumo e a tabela (formato antigo, compatível).
+    `bloqueados` (opcional): produtos abaixo da carência, cada um com nome, taxa e aviso
+    ("Sem liquidez neste prazo: ..."); entram no fim do placar sem valor.
     `creditos` (opcional): direitos, linkedin, linkedin_rotulo, fontes [(titulo, descricao)], aviso, marca.
     """
     buffer = BytesIO()
@@ -400,7 +427,7 @@ def gerar_pdf_comparativo(
 
     if produtos:
         elementos += [Paragraph("Resultado", E_SECAO), Spacer(1, 4)]
-        elementos += _placar(produtos, resumo)
+        elementos += _placar(produtos, resumo, bloqueados or ())
         elementos.append(Spacer(1, 6))
         if explicacao:
             elementos += [_por_que(explicacao), Spacer(1, 8)]

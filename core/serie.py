@@ -9,6 +9,7 @@ import pandas as pd
 
 from core.calculos import LIMITE_ISENCAO_CUSTODIA_SELIC, fator_iof_ir
 from core.calendario import DIAS_UTEIS_ANO, dias_corridos, dias_uteis_no_periodo
+from core.produtos import eh_isento
 
 
 def serie_temporal_valor_liquido(
@@ -70,7 +71,7 @@ def serie_temporal_valor_liquido(
                 base = max(saldo - LIMITE_ISENCAO_CUSTODIA_SELIC, 0.0) if tem_isencao else saldo
                 custodia_acumulada += base * taxa_dia_custodia
 
-            if tipo == "LCI":
+            if eh_isento(tipo):
                 valor_liquido = saldo
             else:
                 rendimento = saldo - valor_inicial

@@ -23,6 +23,13 @@ from core.calculos import (
     taxa_bruta_por_taxa_liquida,
     taxa_composta,
 )
+from core.produtos import (
+    TIPOS_ISENTOS,
+    abaixo_da_carencia,
+    carencia_meses,
+    data_minima_resgate,
+    eh_isento,
+)
 from core.calendario import (
     CALENDARIO_PADRAO,
     dias_corridos,
@@ -54,14 +61,21 @@ TAXA_CUSTODIA_TESOURO_AA_PADRAO = 0.002  # 0,20% a.a.
 
 COR_TIPO_PRODUTO = {
     "LCI": "#0B8A4E",
+    "LCA": "#5F8A1E",
+    "LIG": "#0F7C86",
+    "LCD": "#A8326E",
     "CDB": "#005CA9",
     "TESOURO": "#6D3FD6",
 }
+TIPOS_PRODUTO = ["LCI", "LCA", "LIG", "LCD", "CDB", "TESOURO"]
 
 # Tons para quando há mais de um produto do mesmo tipo (ex.: duas ofertas de CDB):
 # o gráfico e o placar continuam dizendo "isto é um CDB" pela família de cor.
 TONS_TIPO_PRODUTO = {
     "LCI": ["#0B8A4E", "#5DB98A", "#08623A"],
+    "LCA": ["#5F8A1E", "#97BC5A", "#43620F"],
+    "LIG": ["#0F7C86", "#5DB2BA", "#0A565D"],
+    "LCD": ["#A8326E", "#D27AA6", "#76204C"],
     "CDB": ["#005CA9", "#5B9BD5", "#003F75"],
     "TESOURO": ["#6D3FD6", "#A88BEA", "#4B2A9A"],
 }
@@ -191,6 +205,12 @@ ul.lista-produtos li i { width: 0.7rem; height: 0.7rem; border-radius: 2px; disp
 .placar-barra i { display: block; height: 100%; border-radius: 2px; }
 .placar-detalhe { grid-column: 2 / span 2; font-size: 0.85rem; line-height: 1.45; color: var(--tinta-suave); }
 .placar-diferenca { font-weight: 600; color: var(--tinta); }
+/* Produto abaixo da carência: fica no fim da lista, sem posição e sem valor */
+.placar li.placar-bloqueado { counter-increment: none; }
+.placar li.placar-bloqueado::before { content: "–"; }
+.placar-bloqueado .placar-liquido { color: var(--tinta-suave); font-weight: 500; }
+.placar-aviso { grid-column: 2 / span 2; font-size: 0.85rem; line-height: 1.45; color: var(--tinta); }
+.placar-aviso b { color: #A23B2A; }
 
 /* Cartões de produto: a cor da borda diz o tipo */
 [class*="st-key-produto_"] { border-left-width: 5px !important; }
@@ -210,7 +230,7 @@ def md_moeda(valor: float) -> str:
 
 
 def cores_por_rotulo(cards: list[dict[str, Any]]) -> dict[str, str]:
-    """Uma cor por produto, na família de cor do tipo (verde LCI, azul CDB, roxo Tesouro)."""
+    """Uma cor por produto, na família de cor do tipo (verde LCI, azul CDB, roxo Tesouro etc.)."""
     usados: dict[str, int] = {}
     cores = {}
     for card in cards:
@@ -294,11 +314,13 @@ def pdf_cache(
     faixas_ir: tuple = (),
     texto_ir: str = "",
     creditos: dict | None = None,
+    bloqueados: tuple = (),
 ) -> bytes:
     return gerar_pdf_comparativo(
         tabela_exibicao, resumo,
         produtos=[dict(p) for p in produtos], explicacao=list(explicacao),
         faixas_ir=list(faixas_ir), texto_ir=texto_ir, creditos=creditos,
+        bloqueados=[dict(b) for b in bloqueados],
     )
 
 
@@ -538,7 +560,7 @@ def restaura_simulacao() -> None:
         produtos = [
             {"id": int(p["id"]), "tipo": p["tipo"]}
             for p in dados["produtos"]
-            if p.get("tipo") in ("LCI", "CDB", "TESOURO")
+            if p.get("tipo") in TIPOS_PRODUTO
         ][:8]
         estado = dados.get("estado", {})
     except Exception:
@@ -587,7 +609,7 @@ def texto_ir(dias: int) -> str:
         dica = "Você já está na menor alíquota."
     return (
         f"Prazo de {dias} dias: o CDB e o Tesouro pagam {formata_pct(aliquota_ir(dias))} de IR "
-        f"sobre o rendimento. A LCI não paga IR. {dica}"
+        f"sobre o rendimento. LCI, LCA, LIG e LCD não pagam IR. {dica}"
         + (f" {iof}" if (iof := texto_iof(dias)) else "")
     )
 
@@ -602,7 +624,7 @@ def texto_iof(dias: int) -> str:
         f"Como o resgate é antes de {DIAS_ISENCAO_IOF} dias, o CDB e o Tesouro pagam também "
         f"{formata_pct(aliquota)} de IOF sobre o rendimento, e o IR incide sobre o que sobra. "
         f"Com mais {faltam} {'dia' if faltam == 1 else 'dias'}, o IOF zera. "
-        "A LCI não paga IOF porque só pode ser resgatada depois da carência."
+        "LCI, LCA, LIG e LCD não pagam IOF porque só podem ser resgatadas depois da carência."
     )
 
 
@@ -638,7 +660,7 @@ def regua_ir_html(dias: int) -> str:
         f"<div class='regua-faixas'>{''.join(segmentos)}"
         f"<i class='regua-marcador' style='left:{posicao:.1f}%'></i></div>"
         f"<p class='regua-texto'>Prazo de {dias} dias: o CDB e o Tesouro pagam "
-        f"{formata_pct(aliquota_ir(dias))} de IR sobre o rendimento. A LCI não paga IR. "
+        f"{formata_pct(aliquota_ir(dias))} de IR sobre o rendimento. LCI, LCA, LIG e LCD não pagam IR. "
         f"<b>{dica}</b>{(' ' + html.escape(iof)) if (iof := texto_iof(dias)) else ''}</p></div>"
     )
 
@@ -667,34 +689,34 @@ def explica_vencedor(df_ordenado: pd.DataFrame, tipo_por: dict[str, str]) -> str
     if outros.empty:
         return f"Só há um produto na comparação. Adicione outro para ver a diferença."
 
-    tributados = outros[[tipo_por.get(n) != "LCI" for n in outros["Produto"]]]
+    tributados = outros[[tipo_por.get(n) not in TIPOS_ISENTOS for n in outros["Produto"]]]
     taxa_vencedor = formata_pct(melhor_linha["Taxa Bruta a.a."])
 
-    if tipo == "LCI" and not tributados.empty:
+    if tipo in TIPOS_ISENTOS and not tributados.empty:
         rival = tributados.iloc[0]
         if melhor_linha["Taxa Bruta a.a."] < rival["Taxa Bruta a.a."]:
             return (
-                f"A {nome} ganhou porque a LCI não paga IR{' nem IOF' if rival.get('IOF', 0.0) > 0 else ''}. A taxa dela ({taxa_vencedor} ao ano) é "
+                f"A {nome} ganhou porque a {tipo} não paga IR{' nem IOF' if rival.get('IOF', 0.0) > 0 else ''}. A taxa dela ({taxa_vencedor} ao ano) é "
                 f"menor que a do {rival['Produto']} ({formata_pct(rival['Taxa Bruta a.a.'])}), mas o "
                 f"{rival['Produto']} perde {html_moeda(_descontos(rival))} em descontos."
             )
         return f"A {nome} ganhou duas vezes: tem a maior taxa ({taxa_vencedor} ao ano) e ainda não paga IR."
 
-    if tipo != "LCI":
+    if tipo not in TIPOS_ISENTOS:
         descontos = _nomes_descontos(melhor_linha)
-        tem_lci = any(tipo_por.get(n) == "LCI" for n in outros["Produto"])
-        if tem_lci:
+        isentos = [tipo_por.get(n) for n in outros["Produto"] if tipo_por.get(n) in TIPOS_ISENTOS]
+        if isentos:
             return (
                 f"O {nome} ganhou: mesmo descontando {descontos} "
                 f"({html_moeda(_descontos(melhor_linha))}), a taxa de "
-                f"{taxa_vencedor} ao ano rende mais que a isenção da LCI."
+                f"{taxa_vencedor} ao ano rende mais que a isenção da {isentos[0]}."
             )
         return (
             f"O {nome} ganhou porque tem a maior taxa depois de descontar {descontos}: "
             f"{formata_pct(melhor_linha['Taxa Líquida a.a.'])} ao ano."
         )
 
-    return f"A {nome} ganhou porque tem a maior taxa entre as LCIs: {taxa_vencedor} ao ano."
+    return f"A {nome} ganhou porque tem a maior taxa entre os produtos isentos de IR: {taxa_vencedor} ao ano."
 
 
 def descreve_taxa(card: dict[str, Any], modo_atual: str) -> str:
@@ -723,6 +745,10 @@ def descreve_taxa(card: dict[str, Any], modo_atual: str) -> str:
 
 AJUDA_TIPO = (
     "LCI: Letra de Crédito Imobiliário, não paga IR para pessoa física e tem garantia do FGC. "
+    "LCA: Letra de Crédito do Agronegócio, igual à LCI em IR e FGC. "
+    "LIG: Letra Imobiliária Garantida, não paga IR e não tem FGC (a garantia é uma carteira de ativos). "
+    "LCD: Letra de Crédito do Desenvolvimento, emitida por bancos de desenvolvimento, não paga IR e tem FGC. "
+    "As quatro têm carência e não podem ser resgatadas antes dela. "
     "CDB: Certificado de Depósito Bancário, paga IR e tem garantia do FGC. "
     "Tesouro: título do governo federal, paga IR e taxa de custódia da B3."
 )
@@ -1022,12 +1048,12 @@ with area_produtos:
                 tipo_key = f"{key_prefix}_tipo"
                 tipo = c_tipo.selectbox(
                     "Tipo",
-                    ["LCI", "CDB", "TESOURO"],
+                    TIPOS_PRODUTO,
                     key=tipo_key,
                     on_change=_atualiza_rotulo_automatico,
                     args=(key_prefix,),
                     help=AJUDA_TIPO,
-                    **({} if tipo_key in st.session_state else {"index": ["LCI", "CDB", "TESOURO"].index(produto["tipo"])}),
+                    **({} if tipo_key in st.session_state else {"index": TIPOS_PRODUTO.index(produto["tipo"])}),
                 )
                 produto["tipo"] = tipo
 
@@ -1077,13 +1103,13 @@ with area_produtos:
                     else:
                         taxa_aa = input_taxa_bruta_lci_cdb(
                             st, tipo, subtipo, key_prefix,
-                            default_pre=12.00 if tipo == "LCI" else 14.00,
-                            default_pct_cdi=90.00 if tipo == "LCI" else 100.00,
-                            default_ipca_pre=5.50 if tipo == "LCI" else 6.00,
+                            default_pre=12.00 if eh_isento(tipo) else 14.00,
+                            default_pct_cdi=90.00 if eh_isento(tipo) else 100.00,
+                            default_ipca_pre=5.50 if eh_isento(tipo) else 6.00,
                         )
 
                     if usar_trajetoria_copom and trajetoria_selic:
-                        if tipo in ("LCI", "CDB") and subtipo == "CDI":
+                        if tipo != "TESOURO" and subtipo == "CDI":
                             percentual_cdi = pct_to_decimal(st.session_state[f"{key_prefix}_pct_cdi"])
                             card_trajetoria = aplica_percentual(trajetoria_cdi_global, percentual_cdi)
                         elif tipo == "TESOURO" and subtipo == "Tesouro Selic":
@@ -1165,7 +1191,10 @@ with area_resumo:
         "Dias úteis", DU,
         help=f"Os juros rendem só em dias úteis. Calendário {calendario_nome}, base de 252 dias por ano.",
     )
-    k3.metric("Alíquota IR", formata_pct(ALIQUOTA), help="Vale para CDB e Tesouro. A LCI é isenta para pessoa física.")
+    k3.metric(
+        "Alíquota IR", formata_pct(ALIQUOTA),
+        help="Vale para CDB e Tesouro. LCI, LCA, LIG e LCD são isentas para pessoa física.",
+    )
     if DU > 0:
         st.markdown(regua_ir_html(DC), unsafe_allow_html=True)
 
@@ -1175,6 +1204,69 @@ with area_placar:
 rotulos_finais = rotulos_unicos([card["rotulo"] for card in cards])
 for card, rotulo_final in zip(cards, rotulos_finais):
     card["rotulo"] = rotulo_final
+
+# Abaixo da carência o produto não pode ser resgatado: fica fora do cálculo, do ranking,
+# dos gráficos e do PDF, e aparece só com o aviso e o atalho para o prazo mínimo.
+ids_bloqueados = {
+    card["id"]
+    for card in cards
+    if abaixo_da_carencia(card["tipo"], card.get("subtipo"), data_inicio, data_fim)
+}
+cards_bloqueados = [card for card in cards if card["id"] in ids_bloqueados]
+cards_validos = [card for card in cards if card["id"] not in ids_bloqueados]
+
+
+TITULO_AVISO_CARENCIA = "Sem liquidez neste prazo"
+NOME_INDEXADOR = {"CDI": "% do CDI", "Prefixado": "prefixada", "IPCA+": "IPCA+"}
+
+
+def aviso_carencia(card: dict[str, Any]) -> str:
+    """Detalhe do aviso, sem o título: 'a LCI IPCA+ tem carência de 36 meses...'."""
+    meses = carencia_meses(card["tipo"], card.get("subtipo"))
+    liberacao = data_minima_resgate(data_inicio, meses)
+    indexador = NOME_INDEXADOR.get(card.get("subtipo", ""), card.get("subtipo", ""))
+    return (
+        f"a {card['tipo']} {indexador} tem carência de {meses} meses e só pode ser resgatada "
+        f"a partir de {liberacao:%d/%m/%Y}."
+    )
+
+
+def _simula_com_meses(meses: int, inicio: date) -> None:
+    """Atalho do aviso de carência: refaz a simulação no prazo mínimo do produto."""
+    atalho = next((rotulo for rotulo, m in PRAZOS.items() if m == meses), None)
+    if atalho and inicio == date.today():
+        st.session_state.prazo = atalho
+    else:
+        st.session_state.prazo = "Outra data"
+        st.session_state.data_inicio = inicio
+        st.session_state.data_fim = data_minima_resgate(inicio, meses)
+    st.session_state._simular_auto = True
+
+
+def botoes_carencia() -> None:
+    for meses in sorted({carencia_meses(c["tipo"], c.get("subtipo")) for c in cards_bloqueados}):
+        st.button(
+            f"Ver simulação com {meses} meses",
+            key=f"ver_carencia_{meses}",
+            on_click=_simula_com_meses,
+            args=(meses, data_inicio),
+            icon=":material/event_repeat:",
+        )
+
+
+if not cards_validos:
+    with area_placar:
+        st.markdown(
+            "<div class='porque'><p class='porque-titulo'>Nenhum produto pode ser resgatado nesse prazo</p>"
+            + "".join(
+                f"<p><b>{html.escape(c['rotulo'])}</b>: {TITULO_AVISO_CARENCIA.lower()}, {html.escape(aviso_carencia(c))}</p>"
+                for c in cards_bloqueados
+            )
+            + "</div>",
+            unsafe_allow_html=True,
+        )
+        botoes_carencia()
+    st.stop()
 
 resultados = [
     calcula_produto(
@@ -1188,7 +1280,7 @@ resultados = [
         card.get("subtipo", "Tesouro Prefixado"),
         aplicar_isencao_selic_10k,
     )
-    for card in cards
+    for card in cards_validos
 ]
 
 df = pd.DataFrame(resultados).sort_values("Valor Líquido", ascending=False).reset_index(drop=True)
@@ -1253,14 +1345,25 @@ def _linha_placar(linha: pd.Series) -> str:
     )
 
 
+def _linha_bloqueada(card: dict[str, Any]) -> str:
+    return (
+        "<li class='placar-bloqueado'>"
+        f"<span class='placar-nome'>{html.escape(card['rotulo'])}"
+        f"<span class='placar-taxa'>{html.escape(taxa_por_rotulo.get(card['rotulo'], ''))}</span></span>"
+        "<span class='placar-liquido'>sem valor</span>"
+        f"<span class='placar-aviso'><b>{TITULO_AVISO_CARENCIA}:</b> {html.escape(aviso_carencia(card))}</span>"
+        "</li>"
+    )
+
+
 # ---------- Equivalência: quanto cada produto precisaria pagar para empatar com a LCI ----------
 frases_empate: list[str] = []
-cards_lci = [card for card in cards if card["tipo"] == "LCI"]
+cards_lci = [card for card in cards_validos if eh_isento(card["tipo"])]
 if cards_lci:
     base_lci = cards_lci[0]
     base_key_prefix = f"p{base_lci['id']}"
     taxa_liquida_lci = df.loc[df["Produto"] == base_lci["rotulo"], "Taxa Líquida a.a."].iloc[0]
-    outros_cards = [card for card in cards if card["id"] != base_lci["id"] and card["tipo"] != "LCI"]
+    outros_cards = [card for card in cards_validos if card["id"] != base_lci["id"] and not eh_isento(card["tipo"])]
     indexador_lci = base_lci["subtipo"]
 
     # Cada concorrente é traduzido na linguagem do PRÓPRIO produto (% do CDI, IPCA + X%,
@@ -1323,10 +1426,12 @@ with area_placar:
         f"<p class='placar-taxa-vencedor'>{html.escape(taxa_por_rotulo.get(melhor['Produto'], ''))}</p>"
         f"<p class='placar-valor'>{html_moeda(melhor['Valor Líquido'])} "
         f"<span>no resgate, já descontados {descontos_resumo}</span></p>"
-        "<ol>" + "".join(_linha_placar(linha) for _, linha in df.iterrows()) + "</ol>"
+        "<ol>" + "".join(_linha_placar(linha) for _, linha in df.iterrows())
+        + "".join(_linha_bloqueada(card) for card in cards_bloqueados) + "</ol>"
         "</div>",
         unsafe_allow_html=True,
     )
+    botoes_carencia()
 
     porque = f"<p>{explica_vencedor(df, tipo_por_rotulo)}</p>"
     if frases_empate:
@@ -1412,7 +1517,7 @@ with area_graficos:
 
     serie = serie_temporal_cache(
         valor_inicial=valor_inicial,
-        assinatura=assinatura_produtos(cards),
+        assinatura=assinatura_produtos(cards_validos),
         data_inicio=data_inicio,
         data_fim=data_fim,
         calendario_nome=calendario_nome,
@@ -1538,6 +1643,16 @@ with area_final:
                     "descontos": descontos_resumo,
                 },
                 produtos=tuple(produtos_pdf),
+                bloqueados=tuple(
+                    tuple(
+                        {
+                            "nome": card["rotulo"],
+                            "taxa": taxa_por_rotulo.get(card["rotulo"], ""),
+                            "aviso": f"{TITULO_AVISO_CARENCIA}: {aviso_carencia(card)}",
+                        }.items()
+                    )
+                    for card in cards_bloqueados
+                ),
                 explicacao=tuple(explicacao_pdf),
                 faixas_ir=faixas_pdf,
                 texto_ir=texto_ir(DC),
@@ -1568,7 +1683,12 @@ with area_final:
             - **Calendário:** cálculo de dias úteis via `bizdays`, sempre pelo calendário ANBIMA.
             - **Base anual:** 252 dias úteis.
             - **Prazo:** pelos atalhos, conta a partir de hoje; em "Outra data", entre as datas informadas.
-            - **LCI:** considerada isenta de IR para pessoa física.
+            - **LCI, LCA, LIG e LCD:** isentas de IR para pessoa física (na LCD, alíquota zero).
+            - **Carência:** se o resgate cai antes do prazo mínimo do produto, ele fica sem valor no
+              resultado, com o aviso de que não tem liquidez nesse prazo. LCI: 6 meses (% do CDI e
+              prefixada) e 36 meses (IPCA+). LCA: 6 meses e 12 meses (IPCA+). LIG: 24 meses e
+              36 meses (IPCA+). LCD: 12 meses. Normas: Res. CMN 4.410/2015, 5.006/2022, 5.001/2022 e
+              5.169/2024.
             - **CDB:** IR regressivo sobre o rendimento bruto.
             - **Tesouro Direto:** IR regressivo sobre o rendimento bruto e taxa de custódia B3 pró-rata diária.
             - **IOF (resgate antes de 30 dias):** CDB e Tesouro pagam IOF regressivo sobre o rendimento,
