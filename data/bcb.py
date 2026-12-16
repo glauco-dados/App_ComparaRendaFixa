@@ -25,6 +25,7 @@ Decisões de projeto e o motivo de cada uma:
 
 from __future__ import annotations
 
+import logging
 import os
 
 import requests
@@ -94,7 +95,9 @@ def _busca_sgs(codigo_serie: int) -> float:
         dados = resposta.json()
         return pct_to_decimal(float(dados[-1]["valor"].replace(",", ".")))
     except Exception as exc:
-        raise FalhaSGS(f"{type(exc).__name__}: {exc}") from exc
+        # O detalhe (proxy, caminhos) vai só para o log do servidor; o visitante vê o tipo do erro.
+        logging.getLogger(__name__).warning("Falha ao buscar a série %s: %s", codigo_serie, exc)
+        raise FalhaSGS(type(exc).__name__) from exc
 
 
 def busca_taxa_sgs_bcb(codigo_serie: int) -> float | None:

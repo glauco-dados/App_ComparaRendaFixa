@@ -274,7 +274,7 @@ def assinatura_produtos(cards: list[dict[str, Any]]) -> tuple[AssinaturaProduto,
     )
 
 
-@st.cache_data(show_spinner=False)
+@st.cache_data(show_spinner=False, max_entries=128, ttl=3600)
 def serie_temporal_cache(
     valor_inicial: float,
     assinatura: tuple[AssinaturaProduto, ...],
@@ -305,7 +305,7 @@ def serie_temporal_cache(
     )
 
 
-@st.cache_data(show_spinner=False)
+@st.cache_data(show_spinner=False, max_entries=128, ttl=3600)
 def pdf_cache(
     tabela_exibicao: pd.DataFrame,
     resumo: dict[str, str],
@@ -696,27 +696,27 @@ def explica_vencedor(df_ordenado: pd.DataFrame, tipo_por: dict[str, str]) -> str
         rival = tributados.iloc[0]
         if melhor_linha["Taxa Bruta a.a."] < rival["Taxa Bruta a.a."]:
             return (
-                f"A {nome} ganhou porque a {tipo} não paga IR{' nem IOF' if rival.get('IOF', 0.0) > 0 else ''}. A taxa dela ({taxa_vencedor} ao ano) é "
-                f"menor que a do {rival['Produto']} ({formata_pct(rival['Taxa Bruta a.a.'])}), mas o "
-                f"{rival['Produto']} perde {html_moeda(_descontos(rival))} em descontos."
+                f"A {html.escape(nome)} ganhou porque a {tipo} não paga IR{' nem IOF' if rival.get('IOF', 0.0) > 0 else ''}. A taxa dela ({taxa_vencedor} ao ano) é "
+                f"menor que a do {html.escape(str(rival['Produto']))} ({formata_pct(rival['Taxa Bruta a.a.'])}), mas o "
+                f"{html.escape(str(rival['Produto']))} perde {html_moeda(_descontos(rival))} em descontos."
             )
-        return f"A {nome} ganhou duas vezes: tem a maior taxa ({taxa_vencedor} ao ano) e ainda não paga IR."
+        return f"A {html.escape(nome)} ganhou duas vezes: tem a maior taxa ({taxa_vencedor} ao ano) e ainda não paga IR."
 
     if tipo not in TIPOS_ISENTOS:
         descontos = _nomes_descontos(melhor_linha)
         isentos = [tipo_por.get(n) for n in outros["Produto"] if tipo_por.get(n) in TIPOS_ISENTOS]
         if isentos:
             return (
-                f"O {nome} ganhou: mesmo descontando {descontos} "
+                f"O {html.escape(nome)} ganhou: mesmo descontando {descontos} "
                 f"({html_moeda(_descontos(melhor_linha))}), a taxa de "
                 f"{taxa_vencedor} ao ano rende mais que a isenção da {isentos[0]}."
             )
         return (
-            f"O {nome} ganhou porque tem a maior taxa depois de descontar {descontos}: "
+            f"O {html.escape(nome)} ganhou porque tem a maior taxa depois de descontar {descontos}: "
             f"{formata_pct(melhor_linha['Taxa Líquida a.a.'])} ao ano."
         )
 
-    return f"A {nome} ganhou porque tem a maior taxa entre os produtos isentos de IR: {taxa_vencedor} ao ano."
+    return f"A {html.escape(nome)} ganhou porque tem a maior taxa entre os produtos isentos de IR: {taxa_vencedor} ao ano."
 
 
 def descreve_taxa(card: dict[str, Any], modo_atual: str) -> str:
