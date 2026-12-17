@@ -153,6 +153,38 @@ def test_link_da_simulacao_restaura_os_valores():
     assert _tem_placar(nova)
 
 
+def _link(estado: dict) -> str:
+    import base64, json, zlib
+    dados = {"produtos": [{"id": 1, "tipo": "LCI"}, {"id": 2, "tipo": "CDB"}], "estado": estado}
+    bruto = json.dumps(dados, separators=(",", ":")).encode("utf-8")
+    return base64.urlsafe_b64encode(zlib.compress(bruto, 9)).decode("ascii").rstrip("=")
+
+
+def test_link_com_datas_absurdas_e_ignorado():
+    """Um link forjado com período de milhares de anos não pode travar o app."""
+    at = AppTest.from_file(APP, default_timeout=TIMEOUT_S)
+    at.query_params["s"] = _link({"prazo": "Outra data", "data_inicio": "0001-01-01", "data_fim": "9999-12-31"})
+    at.run()
+    assert not at.exception, [str(e) for e in at.exception]
+    assert at.session_state["data_inicio"].year > 2000
+    assert at.session_state["data_fim"].year < 2100
+
+
+def test_periodo_acima_de_30_anos_mostra_aviso():
+    """Datas válidas uma a uma, mas com 40 anos entre elas: aviso em vez de conta pesada."""
+    from datetime import date
+    hoje = date.today()
+    at = AppTest.from_file(APP, default_timeout=TIMEOUT_S)
+    at.query_params["s"] = _link({
+        "prazo": "Outra data",
+        "data_inicio": (hoje - timedelta(days=366 * 9)).isoformat(),
+        "data_fim": (hoje + timedelta(days=366 * 29)).isoformat(),
+    })
+    at.run()
+    assert not at.exception, [str(e) for e in at.exception]
+    assert any("no máximo 30 anos" in e.value for e in at.error)
+
+
 def test_link_corrompido_abre_simulacao_padrao():
     at = AppTest.from_file(APP, default_timeout=TIMEOUT_S)
     at.query_params["s"] = "isto-nao-e-um-link-valido"
