@@ -519,6 +519,14 @@ CHAVES_GLOBAIS_LINK = (
     "taxa_custodia", "isencao_selic_10k", "modo",
 )
 CHAVES_DATA_LINK = ("data_inicio", "data_fim")
+# Período máximo aceito (link ou tela): acima disso as contas dia a dia ficariam pesadas demais.
+MAX_ANOS_PERIODO = 30
+
+
+def data_aceitavel(d: date) -> bool:
+    """Datas de um link: de 10 anos atrás até 30 anos à frente (como a tela permite)."""
+    hoje = date.today()
+    return hoje - timedelta(days=366 * 10) <= d <= hoje + timedelta(days=366 * MAX_ANOS_PERIODO)
 PADRAO_CHAVE_PRODUTO = re.compile(
     r"^p\d{1,3}_(tipo|subtipo_tesouro|subtipo_lci_cdb|rotulo|cdi_manual|pct_cdi|ipca_pre|ipca_est|pre"
     r"|tesouro_selic_taxa|tesouro_selic_spread|tesouro_ipca_pre|tesouro_ipca_est|tesouro_pre|liq)$"
@@ -577,6 +585,8 @@ def restaura_simulacao() -> None:
                 valor = date.fromisoformat(valor)
             except (TypeError, ValueError):
                 continue
+            if not data_aceitavel(valor):
+                continue  # data absurda num link forjado: fica a data padrão
         st.session_state[chave] = valor
     # Quem abre um link compartilhado quer ver o resultado sem precisar clicar em Simular.
     st.session_state._simular_auto = True
@@ -909,6 +919,10 @@ with area_perguntas:
     else:
         data_inicio = date.today()
         data_fim = (pd.Timestamp(data_inicio) + pd.DateOffset(months=meses)).date()
+
+    if (data_fim - data_inicio).days > 366 * MAX_ANOS_PERIODO:
+        st.error(f"O período pode ter no máximo {MAX_ANOS_PERIODO} anos. Ajuste as datas da aplicação e do resgate.")
+        st.stop()
 
     mostrar_tudo = st.toggle(
         "Mostrar opções avançadas",
